@@ -1,7 +1,8 @@
 # ONEderland HRM
 
 Human resource management for ONEderland: employee profiles and contracts, leave & WFH with multi-level approvals,
-leave quotas, performance reviews, recruitment, announcements, attendance import, reminders, backups and audit.
+leave quotas, public holidays (ID/AU per employee) and cuti bersama, performance reviews, recruitment, announcements,
+attendance (fingerprint-machine import + face/PIN tablets), payroll & payslips, reminders, backups and audit.
 
 - **Site:** GitHub Pages — `https://sumaantara.github.io/HRM/`
 - **Data, sign-in, files, email:** Supabase project `HRM` (Tokyo, `xsjjlorhevjewxyogidj`)
@@ -17,7 +18,8 @@ Browser ──► GitHub Pages (index.html, js/app.js, js/backend.js)        sta
          │                  Row Level Security decides who may read/write each path
          ├─ Realtime        live updates of public.docs
          ├─ Storage         files (photos, logo) · backups (cloud backups) — both private
-         ├─ Edge Function   send-email (SMTP, recipients must be employees)
+         ├─ Edge Functions  send-email · auth-mail (password reset) · payslip (PDF) · kiosk (tablets) · gcal
+Tablet ──► kiosk.html, js/kiosk.js ──► Edge Function kiosk (device token, no user session)
          └─ pg_cron         nightly snapshot 18:00 UTC (02:00 WITA), retention clean-up
 ```
 
@@ -57,14 +59,21 @@ Flow: Scheduled → Draft (supervisor) → **Shared in session** (the 1:1 meetin
 
 ### Attendance tablets (face recognition + PIN)
 
-A tablet at each office entrance opens **`kiosk.html`** and records attendance by face (with a blink check) or by Employee ID + PIN. Scans go straight into `attendance/<emp>_<month>` (same in/out/break pairing as the fingerprint imports; tablet scans `kp` and machine scans `mp` are merged per day) and so into the Attendance Report and the payroll recap.
+A tablet at each office entrance opens **`kiosk.html`** and records attendance by face or by Employee ID + PIN: the person taps **IN** or **OUT**, looks at the camera (up to 30 s), hears "Success" with their name or "Please try again". Scans go straight into `attendance/<emp>_<month>` (same in/out/break pairing as the fingerprint imports; tablet scans `kp` and machine scans `mp` are merged per day) and so into the Attendance Report and the payroll recap.
 
 - **Set up a tablet:** HRM → Settings → Attendance → *Attendance tablets* → *Add tablet* (office + time zone WIB/WITA) → open the kiosk page on the tablet and type the 6-character code (valid 15 min). *Remove* revokes it immediately.
 - **Employees:** My Profile → *Face & PIN attendance* → agree to face attendance (UU PDP consent text) and set a 6-digit PIN. HRD can record written consent instead.
 - **Enrolment (HRD):** the employee's profile → *Enroll face* → 5 camera samples. Only 128-number face descriptors are stored (`faces/`, unreadable from the app); withdrawing consent, resigning or deleting the employee deletes them.
-- **Matching happens on the server** (edge function `kiosk`, `verify_jwt=false`, tablets authenticate with their own token); the tablet runs face detection, blink check and the descriptor (face-api / TensorFlow.js, models in `vendor/face-api/`).
+- **Matching happens on the server** (edge function `kiosk`, `verify_jwt=false`, tablets authenticate with their own token); the tablet runs face detection and the descriptor (face-api / TensorFlow.js, models in `vendor/face-api/`).
 - **Proof photos:** ±15 KB per scan in the private bucket `kiosk`, deleted after 7 or 30 days (setting); HRD/GM/Admin view them from the daily log (📷). ~100 MB for 100 people at 30 days.
-- Offline: scans are queued on the tablet and sent with their time when the connection is back (max 24 h).
+- Offline / bad Wi-Fi (no answer within 10 s): scans are queued on the tablet and sent with their time when the connection is back (max 24 h). Faces are matched when the scan arrives, so the name isn't shown while offline.
+- Full screen on iPad: Safari → Share → *Add to Home Screen* → open **ONE Absen** from the icon (pair the tablet again inside it — separate storage) and lock it with Guided Access.
+
+### Holidays, cuti bersama and attendance machines
+
+- **Public holidays:** each employee follows the Indonesian or Australian calendar (employee form → *Public holidays*). Presets live in `HOL_PRESET` (`js/app.js`); HR can add or change days in Settings.
+- **Cuti bersama:** added in Settings, each with a mode — *deduct* (counts as annual leave, the usual company rule), *holiday* (day off, no deduction) or *work* (normal workday).
+- **Attendance machines:** two export formats, F1 and F2, auto-detected on upload. Settings → Attendance → machines lists which office uses which (e.g. Denpasar Lt 1 and Surabaya = F1; Denpasar Lt 3, Jakarta, Gili Trawangan, Gili Air = F2). Staff who visit another office are matched by the same machine name across all offices.
 
 ### Google Calendar (approved leave)
 
@@ -143,6 +152,8 @@ recommended for production (the free plan pauses a project after 7 days without 
 Server-side change log (who changed which record, kept ~13 months): `select * from hrm.changelog order by id desc limit 100;`
 
 ## Development
+See **[DEVELOPER.md](DEVELOPER.md)** for the code map, data model and the rules for changes.
+
 - `index.html`, `js/app.js` were generated once from the original Claude artifact with `tools/port.py`; edit them directly from now on.
 - `js/backend.js` maps the app's small document API onto Supabase. `js/config.js` holds the public URL and publishable key
   (safe to publish — never put a `service_role`/secret key in this repo).

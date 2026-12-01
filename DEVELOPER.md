@@ -1,0 +1,128 @@
+# ONEderland HRM — developer guide
+
+For anyone joining the code. Read `README.md` first for what the system does and how it is set up; this file explains
+**where things are in the code and the rules for changing them**. It works the same whatever AI or editor you use.
+
+## 1. The whole system in one picture
+
+```
+Browser (staff, HR)                         Tablet at the office door
+ index.html + js/app.js + js/backend.js      kiosk.html + js/kiosk.js (+ face-api in vendor/)
+        │  publishable key + user session            │  tablet token (no user session)
+        ▼                                            ▼
+ Supabase project "HRM" (xsjjlorhevjewxyogidj)
+   Auth ............ invitation-only accounts, 2-step for HR/payroll
+   Postgres ........ public.docs — EVERY record, one row per path (employees/e10, attendance/e10_2026-11 …)
+                     Row Level Security decides who reads/writes each path (supabase/migrations)
+   Storage ......... files, backups, payslips, kiosk (proof photos) — all private buckets
+   Edge Functions .. supabase/functions/*  (run on the server, hold the secrets)
+   pg_cron ......... nightly snapshot, retention clean-up
+```
+
+There is **no build step and no npm**: the site is plain HTML/JS served by GitHub Pages from `main`.
+A push to `main` is live in about a minute.
+
+## 2. Files
+
+| Path | What it is | Edit? |
+|---|---|---|
+| `index.html` | the app's markup and all CSS | yes |
+| `js/app.js` | the whole app (≈4,600 lines, one file — see the map below) | yes |
+| `js/backend.js` | adapter between app.js and Supabase: sign-in screen, idle sign-out, document store, files, mail | yes, carefully |
+| `js/config.js` | public Supabase URL + **publishable** key | only if the project changes |
+| `kiosk.html`, `js/kiosk.js`, `kiosk.webmanifest` | attendance tablet page (face + PIN, IN/OUT, offline queue) | yes |
+| `supabase/migrations/NNNN_*.sql` | database schema and security rules, applied in order | add new files only |
+| `supabase/functions/<name>/index.ts` | edge functions (Deno / TypeScript) | yes, then deploy |
+| `supabase/email-templates/` | HTML for Supabase Auth emails (pasted into the dashboard) | yes |
+| `assets/` | logo, icons | yes |
+| `vendor/` | third-party libraries copied in (supabase-js, SheetJS, face-api + models) | no — replace whole files only |
+| `tools/port.py` | one-time script used to port the original single-file app; historical | no |
+
+### Edge functions
+
+| Function | Who calls it | Does |
+|---|---|---|
+| `send-email` | app (signed-in user) | notification emails via company SMTP; recipients must be employees |
+| `auth-mail` | sign-in screen (no session) | branded "forgot password" email, rate-limited, never reveals if an email exists |
+| `payslip` | payroll staff | builds payslip PDFs (letterhead layout, `slip.ts`), password = date of birth, stores privately |
+| `kiosk` | HR (pair/revoke) and tablets (token) | pairing, face matching on the server, PIN, writes scans into `attendance/` — deployed with `verify_jwt = false` |
+| `gcal` | app after a leave is fully approved | puts approved leave into the shared Google Calendar |
+
+Secrets (SMTP, Google service account) live in **Supabase → Edge Functions → Secrets**, never in the repo.
+
+## 3. Map of `js/app.js`
+
+Sections are marked with `/* ===== name ===== */` comments — search for them.
+
+| Lines (approx.) | Section | Contents |
+|---|---|---|
+| 1–140 | icons, constants, state, dates | leave types, roles, `HOL_PRESET` (ID/AU public holidays), date helpers |
+| 140–340 | data helpers, persistence | reading/writing documents through `backend.js` |
+| 340–640 | infrastructure | identity, access level, integrity checks |
+| 640–770 | sample data | demo data for an empty install |
+| 770–920 | navigation, shared components | menu, which pages each level sees |
+| 920–1110 | **views: dashboards** | `vDashboard` (HR), `vDashLead` (supervisor/manager), `vDashEmp` (staff) |
+| 1106–1335 | leave & WFH | `vApply`, `vMyRequests`, `mReq` (request + approval timeline), `vApprovals`, `vCalendar` |
+| 1333–1530 | people | `vDirectory` (HR only), `vMyTeam` (leads), `vProfile` + tabs `pOverview` `pContract` `pLeave` … |
+| 1535–1935 | performance | reviews, probation, appraisals (`ap*` functions) |
+| 1936–2560 | **attendance** | `computeAtt` (pairing in / break / out, late, overtime), `vAttendance` report, Excel import: `detectMachine`, `f2Punches`, `MACHINES`, `buildAtt`, name matching `matchEmp` / `unmatchedPicker` |
+| 2577–2725 | attendance tablets | `kioskSettings`, pairing modal, face consent / PIN / enrolment (`mEnroll`) |
+| 2725–2955 | **payroll** | `vPayroll`, salary template + upload (`buildPay`), `payRecap` (attendance → payroll), `vMyPayslips` |
+| 2953–3190 | organisation, branding, employee import | |
+| 3189–3500 | announcements, recruitment, employee form (`mEmp`), contracts, reminders | |
+| 3500–3624 | `vSettings` | holidays & cuti bersama, notifications, attendance machines, payslip layout … |
+| 3624–3933 | render, schema migrations, backup/restore, health, account linking | |
+| 3933–4165 | System page (Admin) | accounts & access, audit |
+| 4165–4506 | events | every click/submit handler (`data-act` attributes) |
+| 4506–end | boot | start-up |
+
+Naming: `vX` = page view, `mX` = modal, `pX` = profile tab. Views return HTML strings; actions are wired through
+`data-act="…"` in the events section.
+
+## 4. Data model (public.docs)
+
+Every record is a JSON document addressed by a path `collection/id`. Main collections:
+
+| Collection | Example path | Notes |
+|---|---|---|
+| `employees` | `employees/e10` | profile (public part). Key everywhere = **Employee ID** (`ONE-0024`) |
+| `private` | `private/e10` | confidential part (contract details, phone, date of birth, notes) — HR only |
+| `requests` | `requests/r123` | leave / WFH with approval steps |
+| `attendance` | `attendance/e10_2026-11` | one doc per person per month; `days[date]` holds machine scans `mp`, tablet scans `kp` / `kh` |
+| `reviews`, `appraisals` | | performance |
+| `payslips`, `payruns` | `payslips/e10_2026-09` | payroll only (level 99, through the `payslip` function) |
+| `faces`, `kioskpin`, `kiosks` | | face descriptors / PIN hashes / tablets — never readable from the app |
+| `settings`-type docs | | holidays, machines, payslip layout, notifications |
+
+Who may read/write each collection is decided in the database by `public.hrm_rule_level()` (the latest version is in the
+highest-numbered migration that redefines it — currently `0010_authmail.sql`) together with `hrm_level()` (0 not linked · 1 employee · 2 HR · 3 owner).
+**The browser is never trusted** — hiding a button is UX, the database rule is the security.
+
+## 5. Rules for changing things
+
+1. **Work on a branch and open a Pull Request** to `main`; don't push straight to `main` (it is the live site).
+2. **Never commit secrets.** Only the publishable key belongs in `js/config.js`. No `service_role` / `sb_secret_` keys,
+   SMTP passwords, Google JSON keys or real employee data (exports, payslips, attendance files) in the repo — it is public.
+3. **Database changes:** add `supabase/migrations/00NN_short_name.sql` (next number), apply it in the Supabase SQL editor
+   (or `supabase db push`), never edit an old migration. Any new collection must get a rule in `hrm_rule_level`.
+4. **Edge function changes:** edit `supabase/functions/<name>/`, then deploy (`supabase functions deploy <name>`;
+   `kiosk` and `auth-mail` need `--no-verify-jwt`). The deployed code must match the repo.
+5. **Bump `APP_VERSION`** (`const APP_VERSION` in `js/app.js`, around line 350) on every release, and the `?v=` query on
+   `kiosk.js` in `kiosk.html` when the tablet script changes, so browsers and tablets load the new file.
+6. **Test before merging:** open the site, sign in with a test account at each level (staff, supervisor, HR) and check
+   the pages you touched; for the tablet, test on the real iPad (Safari). Check the browser console for errors.
+7. Personal data falls under UU PDP: keep new data private by default and only show it to the levels that need it.
+
+## 6. Running it locally
+
+```
+cd HRM
+python3 -m http.server 8080      # then open http://localhost:8080/
+```
+It talks to the real Supabase project, so sign in with a test account, not real employee data you might change.
+Add `http://localhost:8080/**` to Supabase → Authentication → Redirect URLs if you need email links locally.
+
+## 7. Known gaps
+
+- No automated tests are stored in the repo yet — test by hand as in rule 6.
+- `js/app.js` is one large file; split it only in a dedicated PR, not mixed with features.
