@@ -46,6 +46,7 @@ const ROLES = {employee:"Employee", supervisor:"Supervisor", hrd:"HRD", gm:"Gene
 const APPROVERS = {supervisor:"Direct Supervisor", hrd:"HRD", gm:"General Manager"};
 const STAGES = [["int1","Interview 1"],["int2","Interview 2"],["bgcheck","Background Check"],["offer","Offer"],["hired","Hired"]];
 const ACTIVE_STAGES = ["int1","int2","bgcheck","offer"];
+const IV_STAGES = ["int1","int2"];   // stages with interviewers; from Background Check on they are part of the locked history
 const LEGACY_STAGE = {applied:"int1", screening:"int1", interview:"int2"};   // records saved before Dec 2026
 /* Open positions are stored in the candidates collection (same HR-only access) with kind "position". */
 const isPos = x => x && x.kind === "position";
@@ -370,7 +371,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.17.0", SCHEMA = 2;
+const APP_VERSION = "4.17.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3587,14 +3588,14 @@ function mCand(){
   const docRows = (keepDocs.length ? `<div class="row" style="gap:8px;flex-wrap:wrap">${keepDocs.map(d => safeUrl(d.url) ? `<a class="btn sm" href="${esc(safeUrl(d.url))}" target="_blank" rel="noopener noreferrer">📎 ${esc(d.label)} ↗</a>` : "").join("")}</div>` : "")
     + docs.map((d, i) => `<div class="row" style="gap:8px;align-items:center"><input type="text" data-doc="${i}" data-f="label" value="${esc(d.label)}" placeholder="e.g. CV, KTP, Portfolio" style="flex:1;min-width:0" ${ro0?"disabled":""}><input type="text" inputmode="url" autocomplete="off" data-doc="${i}" data-f="url" value="${esc(d.url)}" placeholder="https://drive.google.com/…" style="flex:2;min-width:0" ${ro0?"disabled":""}>${safeUrl(d.url) ? `<a class="btn sm" href="${esc(safeUrl(d.url))}" target="_blank" rel="noopener noreferrer">Open ↗</a>` : ""}</div>`).join("");
   return `<form data-draft="${k}" data-submit="cand" data-id="${c.id}" novalidate><div class="md-h"><span class="tile c5">${ic("brief")}</span><h2>${isNew?"New candidate":esc(c.name)}</h2>${!isNew?`<span class="pill ${c.stage==="hired"?"p-hired":c.stage==="rejected"?"p-rejected":"p-info"}">${esc((STAGES.find(s=>s[0]===c.stage)||["","Not continued"])[1])}</span>`:""}<button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
-  <div class="md-b">${isNew ? "" : stageBar(c, !ro0)}${locked ? `<div class="note">${ic("shield")}<div>Details from earlier stages are locked so the history stays as it was. You can still ${closedC ? "" : `write the notes and interviewers for <b>${esc(stName(c.stage))}</b> and `}add document links.</div></div>` : ""}<div class="fields">${f("name","Full name","text","full")}${f("email","Email","email")}${f("phone","Phone","tel")}
+  <div class="md-b">${isNew ? "" : stageBar(c, !ro0)}${locked ? `<div class="note">${ic("shield")}<div>Details from earlier stages are locked so the history stays as it was. You can still ${closedC ? "" : `write the notes${IV_STAGES.includes(c.stage) ? " and interviewers" : ""} for <b>${esc(stName(c.stage))}</b> and `}add document links.</div></div>` : ""}<div class="fields">${f("name","Full name","text","full")}${f("email","Email","email")}${f("phone","Phone","tel")}
     ${openP.length ? `<label class="f"><span>Open position</span><select name="positionId" data-rerender="1" ${ro||c.stage==="hired"?"disabled":""}><option value="">— Other (type below) —</option>${openP.map(p => `<option value="${p.id}" ${pid===p.id?"selected":""}>${esc(p.title)}${p.office?` · ${esc(p.office)}`:""}</option>`).join("")}</select></label>` : ""}
     ${pid ? "" : f("position","Position applied")}
     <label class="f"><span>Department</span><input type="text" name="dept" list="dl-dept" value="${esc(dv(k,"dept",c.dept || S.D.positions.find(p => p.id === pid)?.dept || ""))}" ${ro?"disabled":""}><datalist id="dl-dept">${depts.map(d => `<option value="${esc(d)}">`).join("")}</datalist></label>
     <label class="f"><span>Source</span><select name="source" ${ro?"disabled":""}>${["LinkedIn","Jobstreet","Glints","Referral","Walk-in","Website","Other"].map(s => `<option ${dv(k,"source",c.source)===s?"selected":""}>${s}</option>`).join("")}</select></label>
     ${f("appliedAt","Applied on","date")}${["int1","int2"].includes(c.stage) ? `<label class="f"><span>Interview date · ${esc(stName(c.stage))}</span><input type="date" name="interviewAt" value="${esc(dv(k,"interviewAt",c.interviewAt||""))}" ${ro0?"disabled":""}></label>` : ""}
     ${closedC ? "" : `<label class="f full"><span>HR notes · ${esc(stName(isNew ? "int1" : c.stage))}</span><textarea name="snote" ${ro0?"disabled":""} placeholder="What happened in this stage — impressions, salary expectation, next steps">${esc(dv(k,"snote",stageNote(c, isNew ? "int1" : c.stage)))}</textarea><small>Locked when the candidate moves to the next stage.</small></label>`}</div>
-    ${(() => { const st = c.stage; if(isNew || ["hired","rejected"].includes(st)) return ""; const ro = ro0, pool = ivPool({dept:dv(k,"dept",c.dept)}), cur = new Set(ivOf(c, st).map(i => i.empId)), extra = S.drafts[k]?._ivExtra || [];
+    ${(() => { const st = c.stage; /* interviewers only exist for the interview stages */ if(isNew || !IV_STAGES.includes(st)) return ""; const ro = ro0, pool = ivPool({dept:dv(k,"dept",c.dept)}), cur = new Set(ivOf(c, st).map(i => i.empId)), extra = S.drafts[k]?._ivExtra || [];
       const box = e => `<label class="chk"><input type="checkbox" name="iv:${e.id}" ${dv(k,"iv:"+e.id, cur.has(e.id))?"checked":""} ${ro?"disabled":""}><span>${esc(e.name)} <span class="muted">· ${esc(e.position||"")}${e.dept ? ` · ${esc(e.dept)}` : ""}</span>${S.mode === "db" && !e.userId ? ` <span class="pill p-pending">no HRM account yet</span>` : ""}</span></label>`;
       const shown = pool.near.concat(pool.other.filter(e => cur.has(e.id) || extra.includes(e.id)));
       return `<div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Interviewers · ${esc(stName(st))}</h3><p class="small muted" style="margin:0">Tick the manager or supervisor who interviews this candidate. They get a task in the HRM, can see the documents and the history, and approve or reject the candidate.</p>
@@ -3622,8 +3623,8 @@ async function saveCand(id){
   c.docs = locked ? (c0.docs||[]).concat(newDocs) : newDocs.map(d => Object.assign({}, (c0.docs||[]).find(o => o.url === d.url) || {}, d));
   const ivIds = Object.keys(S.drafts[k]||{}).filter(x => x.startsWith("iv:")).map(x => x.slice(3)), had = ivOf(c0, c.stage).map(i => i.empId);
   const want = new Set(had.filter(id => !ivIds.includes(id)).concat(ivIds.filter(id => dv(k,"iv:"+id,false))));
-  const added = [...want].filter(id => !had.includes(id));
-  if(!closedC){
+  const added = IV_STAGES.includes(c.stage) ? [...want].filter(id => !had.includes(id)) : [];
+  if(IV_STAGES.includes(c.stage)){
     c.interviewers = (c0.interviewers||[]).filter(i => i.stage !== c.stage).concat([...want].map(id => (c0.interviewers||[]).find(i => i.stage === c.stage && i.empId === id) || {empId:id, uid:emp(id)?.userId || "", stage:c.stage, assignedAt:new Date().toISOString(), by:S.me}));
     c.interviewers = c.interviewers.map(i => Object.assign({}, i, {uid:i.uid || emp(i.empId)?.userId || ""}));
     c.interviewerUids = [...new Set(c.interviewers.map(i => i.uid).filter(Boolean))];
