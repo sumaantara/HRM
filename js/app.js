@@ -83,7 +83,7 @@ const DEFAULT_CONFIG = {
 /* ================= state ================= */
 const S = {
   mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],positions:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
-  R:{employees:[],private:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ingest:null,sync:null},
+  R:{employees:[],private:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],ingest:null,sync:null},
   pv:{}, P:{}, prof:{}, profAsk:new Set(), errors:[], mySubs:[], uid:null, who:null, user:null, canEdit:false, canWrite:null, isOwner:false, realEmpId:null, preview:null, loadedAll:false, offline:false,
   config:clone(DEFAULT_CONFIG), me:null, view:"dashboard", prm:{}, pop:null, modal:null, drafts:{}, ui:{}, loaded:{}, q:""
 };
@@ -306,6 +306,8 @@ const NOTIFY = {
   appraisal_shared:  ["Review shared after the session", "Employee reviewed", "star", 4, true, "Performance"],
   appraisal_ack:     ["Review acknowledged / waiting sign-off", "Reviewer and HRD", "check", 4, false, "Performance"],
   appraisal_closed:  ["Review signed off by HR", "Employee and reviewer", "shield", 5, true, "Performance"],
+  interview_assigned:["Candidate interview assigned", "Interviewer (manager / supervisor)", "brief", 5, true, "Recruitment"],
+  interview_feedback:["Interview result from the interviewer", "HRD", "brief", 5, true, "Recruitment"],
 };
 const LEGACY_NOTIF = {review_task:"onTask"};
 const emailOn = kind => { const n = cfg().notify || {}; if(kind in n) return !!n[kind]; const l = LEGACY_NOTIF[kind]; if(l && cfg().email && l in cfg().email) return !!cfg().email[l]; return !!(NOTIFY[kind] && NOTIFY[kind][4]); };
@@ -357,11 +359,11 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.14.0", SCHEMA = 2;
+const APP_VERSION = "4.15.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
-const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat"];
+const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
-const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals"];
+const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb"];
 const DB_RULES = [
   {path:"", read:"interact", write:"admin"},
   {path:"requests", read:"interact", write:"interact"},
@@ -379,6 +381,7 @@ const DB_RULES = [
   {path:"links", read:"admin", write:"admin"}, {path:"links/{self}", read:"interact", write:"interact"},
   {path:"rd", read:"admin", write:"admin"}, {path:"rd/{self}", read:"interact", write:"interact"},
   {path:"sub", read:"admin", write:"admin"}, {path:"sub/{self}", read:"interact", write:"interact"},
+  {path:"ivfb", read:"admin", write:"admin"}, {path:"ivfb/{self}", read:"interact", write:"interact"},
   {path:"pv", read:"admin", write:"admin"}, {path:"pv/{self}", read:"interact", write:"admin"},
   {path:"audit", read:"admin", write:"owner"}, {path:"audit/{self}", read:"interact", write:"interact"}
 ];
@@ -426,7 +429,50 @@ function rebuild(){
   for(const c of ["requests","candidates","tasks","notifs","announcements","attendance","attImports","backups"]) S.D[c] = R[c];
   S.D.positions = (R.candidates||[]).filter(isPos);
   S.D.candidates = (R.candidates||[]).filter(x => !isPos(x)).map(c => LEGACY_STAGE[c.stage] ? Object.assign({}, c, {stage:LEGACY_STAGE[c.stage]}) : c);
+  clearTimeout(ivT); ivT = setTimeout(ivSync, 1500);
 }
+/* ---------- candidate interviews ----------
+   HR ticks the interviewers (managers / supervisors) on a candidate → candidate.interviewers + interviewerUids (the database
+   lets those accounts read that one candidate, 0011_interviews.sql). Each interviewer writes their verdict into their own
+   document ivfb/<their user id>; an HR session copies new verdicts into candidate.feedback so the history stays with the candidate. */
+let ivT = null, ivBusy = false;
+const myUid = () => S.mode === "db" ? S.uid : S.me;
+const fbKey = f => `${f.empId}:${f.stage}`;
+function fbOf(c){
+  const m = new Map((c.feedback||[]).map(f => [fbKey(f), f]));
+  for(const d of S.R.ivfb||[]) for(const f of Object.values(d.items||{})) if(f.candId === c.id){ const k = fbKey(f), o = m.get(k); if(!o || (f.at||"") > (o.at||"")) m.set(k, f); }
+  return [...m.values()].sort((a,b) => (a.at||"").localeCompare(b.at||""));
+}
+const ivOf = (c, stage) => (c.interviewers||[]).filter(i => !stage || i.stage === stage);
+const myIv = () => S.D.candidates.filter(c => (c.interviewers||[]).some(i => i.empId === S.me));
+const myIvPending = () => myIv().filter(c => !["hired","rejected"].includes(c.stage) && ivOf(c, c.stage).some(i => i.empId === S.me) && !fbOf(c).some(f => f.empId === S.me && f.stage === c.stage));
+/* managers / supervisors of the candidate's department or division come first */
+function ivPool(c){
+  const dept = String(c.dept||"").toLowerCase(), lead = e => reports(e.id).length > 0 || ["gm","hrd"].includes(e.role) || /manager|supervisor|head|lead|director|gm/i.test(`${e.jobLevel||""} ${e.position||""}`);
+  const all = activeE().filter(lead), near = all.filter(e => dept && [e.dept, e.division].some(x => String(x||"").toLowerCase() === dept));
+  return {near, other:all.filter(e => !near.includes(e))};
+}
+async function ivSync(){
+  if(ivBusy || !isHR()) return; ivBusy = true;
+  try {
+    // interviewers who only got their HRM account after being ticked: give their account read access now
+    for(const raw of S.R.candidates.filter(x => (x.interviewers||[]).some(i => !i.uid && emp(i.empId)?.userId))){
+      const x = clone(raw); x.interviewers = x.interviewers.map(i => Object.assign({}, i, {uid:i.uid || emp(i.empId)?.userId || ""})); x.interviewerUids = [...new Set(x.interviewers.map(i => i.uid).filter(Boolean))];
+      await store.put("candidates", x); }
+    for(const c of S.D.candidates){ const have = new Map((c.feedback||[]).map(f => [fbKey(f), f.at])), add = fbOf(c).filter(f => have.get(fbKey(f)) !== f.at);
+      if(!add.length) continue; const raw = S.R.candidates.find(x => x.id === c.id); if(!raw) continue;
+      const x = clone(raw), m = new Map((x.feedback||[]).map(f => [fbKey(f), f])); for(const f of add) m.set(fbKey(f), f); x.feedback = [...m.values()];
+      await store.put("candidates", x); } }
+  catch(e){ console.warn("interview sync", e); } finally { ivBusy = false; }
+}
+function ivTimeline(c){
+  const ev = (c.history||[]).map(h => ({at:h.at, html:`<b style="font-weight:600">${esc(stName(h.to))}</b> <span class="muted">— moved by ${esc(nm(h.by))}${h.from ? ` from ${esc(stName(h.from))}` : ""}</span>`}))
+    .concat(fbOf(c).map(f => ({at:f.at, html:`<span class="pill ${f.decision === "approve" ? "p-approved" : "p-rejected"}">${f.decision === "approve" ? "✓ Approved" : "✕ Rejected"}</span> <b style="font-weight:600">${esc(nm(f.empId))}</b> <span class="muted">· ${esc(stName(f.stage))}</span>${f.comment ? `<div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(f.comment)}</div>` : ""}`})))
+    .sort((a,b) => (a.at||"").localeCompare(b.at||""));
+  return ev.length ? `<div class="stack" style="gap:10px">${ev.map(e => `<div style="border-left:3px solid var(--line);padding-left:10px"><div class="small muted">${e.at ? fmt(String(e.at).slice(0,10)) : ""}</div>${e.html}</div>`).join("")}</div>` : `<p class="small muted" style="margin:0">No interview results yet.</p>`;
+}
+const stName = k => (STAGES.find(s => s[0] === k) || [k, k === "rejected" ? "Not continued" : k])[1];
+const docLinks = c => (c.docs||[]).length ? `<div class="row" style="gap:8px;flex-wrap:wrap">${c.docs.map(d => safeUrl(d.url) ? `<a class="btn sm" href="${esc(safeUrl(d.url))}" target="_blank" rel="noopener noreferrer">📎 ${esc(d.label)} ↗</a>` : "").join("")}</div>` : `<p class="small muted" style="margin:0">No documents attached.</p>`;
 const pendingReview = (taskId, empId) => (S.mySubs||[]).some(s => s.kind === "review" && s.taskId === taskId && s.empId === empId && !String(s.state).startsWith("rejected"));
 
 /* ---- writes ---- */
@@ -788,6 +834,7 @@ function navItems(){
   const time = []; if(isLead()) time.push(["approvals","Approvals","check",n]);
   time.push(["calendar","Team Calendar","cal"],["apply","Apply Request","plus"],["myrequests","My Requests","file"]);
   g.push(["Time Off & WFH", time]);
+  if(myIv().length) g.push(["Recruitment", [["interviews","Interviews","brief",myIvPending().length]]]);
   if(isPayroll()) g.push(["Finance", [["payroll","Payroll","doc"]]]);
   g.push(["Me", [["profile","My Profile","user"],["payslips","My Payslips","file"]]]);
   const adm = []; if(isMgmt()) adm.push(["settings","Settings","cog"]); if(realAdmin()) adm.push(["system","System","shield"]); if(adm.length) g.push(["Administration", adm]);
@@ -3292,17 +3339,63 @@ function vRecruitment(){
   return `<div class="page-h"><div><h1>Recruitment</h1><p>Open positions with the number of applicants, and the candidates who passed the first interview — from Interview 1 to Hired. Hiring a candidate creates their employee record, contract and onboarding history.</p></div>
     ${isHR() ? `<button class="btn pri" type="button" data-act="cand-new">${ic("plus")}Add candidate</button>` : ""}</div>
   ${posTable}
-  <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0;font-size:1.05rem">Candidates</h2><span class="small muted">Only add applicants who passed Interview 1 — the others are just counted on the position.</span><span style="flex:1"></span>
+  <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0;font-size:1.05rem">Candidates</h2><span class="small muted">Only add applicants who passed Interview 1 — the others are just counted on the position.${isHR() ? " Drag a card to move it to the next stage." : ""}</span><span style="flex:1"></span>
     <select id="rec-pos" aria-label="Filter by position" style="width:auto;max-width:280px"><option value="">All positions</option>${S.D.positions.map(p => `<option value="${p.id}" ${fp===p.id?"selected":""}>${esc(p.title)}</option>`).join("")}</select></div>
-  <div class="seg kseg" role="group" aria-label="Stage">${STAGES.map(([k,l]) => `<button type="button" data-act="stage" data-v="${k}" aria-pressed="${on===k}">${l} <span class="muted">${cands.filter(c => c.stage===k).length}</span></button>`).join("")}</div>
+  <div class="seg kseg" role="group" aria-label="Stage">${STAGES.map(([k,l]) => `<button type="button" data-act="stage" data-v="${k}" data-drop="${k}" aria-pressed="${on===k}">${l} <span class="muted">${cands.filter(c => c.stage===k).length}</span></button>`).join("")}</div>
   <div class="kan">${STAGES.map(([k,l]) => { const list = cands.filter(c => c.stage === k).sort((a,b) => (b.appliedAt||"").localeCompare(a.appliedAt||""));
-    return `<div class="kcol ${on===k?"on":""}"><h3>${l}<span class="badge zero">${list.length}</span></h3>${list.map(c => `<button class="kc" type="button" data-act="cand-open" data-id="${c.id}">
+    return `<div class="kcol ${on===k?"on":""}" data-drop="${k}"><h3>${l}<span class="badge zero">${list.length}</span></h3>${list.map(c => `<button class="kc" type="button" data-act="cand-open" data-id="${c.id}" ${isHR() && k !== "hired" ? `draggable="true" data-drag="${c.id}"` : ""}>
       <div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)}</span></div></div>
       <div class="row" style="gap:6px"><span class="tag">${esc(c.dept)}</span><span class="tag">${esc(c.source)}</span>${(c.docs||[]).length ? `<span class="tag">📎 ${c.docs.length}</span>` : ""}</div>
+      ${ivOf(c, k).length ? `<div class="row" style="gap:4px;flex-wrap:wrap">${ivOf(c, k).map(i => { const f = fbOf(c).find(x => x.empId === i.empId && x.stage === k); return `<span class="pill ${!f ? "p-neutral" : f.decision === "approve" ? "p-approved" : "p-rejected"}" title="${!f ? "Waiting for the result" : f.decision === "approve" ? "Approved" : "Rejected"}">${!f ? "⏳" : f.decision === "approve" ? "✓" : "✕"} ${esc(first(i.empId))}</span>`; }).join("")}</div>` : ""}
       <span class="small muted">${["int1","int2"].includes(k)&&c.interviewAt?`Interview ${fmt(c.interviewAt)}`:k==="hired"&&c.employeeId?`Joined as ${esc(emp(c.employeeId)?.empNo||"employee")}`:`Applied ${fmt(c.appliedAt)}`}</span></button>`).join("") || `<p class="small muted" style="padding:4px">No candidates.</p>`}</div>`; }).join("")}</div>
+  ${isHR() ? `<div class="kdrop" data-drop="rejected">✕ Drag a candidate here if they don't continue</div>` : ""}
   ${rej.length ? `<section class="card"><div class="card-h"><h2>Not continued</h2><span class="tag">${rej.length}</span></div><div class="list">${rej.map(c => `<button class="li res" type="button" data-act="cand-open" data-id="${c.id}" style="border-top:1px solid var(--line)"><div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)} · ${esc(c.notes||"")}</span></div></div></button>`).join("")}</div></section>` : ""}`;
 }
 const posBlank = id => ({id, title:"", dept:"", office:"", headcount:1, applicants:0, status:"open", openedAt:today(), jdLink:"", notes:""});
+async function moveCand(id, to){
+  const raw = S.R.candidates.find(x => x.id === id), c = S.D.candidates.find(x => x.id === id); if(!raw || !c || !isHR() || c.stage === to || c.stage === "hired") return;
+  if(to === "hired"){ if(c.stage !== "offer"){ toast("Move the candidate to Offer first."); return; } S.ui.empErr = ""; S.modal = {kind:"emp", cand:id}; renderModal(); return; }
+  const x = clone(raw); x.history = (x.history||[]).concat([{at:new Date().toISOString(), by:S.me, from:c.stage, to}]); x.stage = to;
+  const ok = await run(async () => { await store.put("candidates", x); audit("candidate_moved", x.name, `${c.stage} → ${to}`); }, `${x.name} → ${stName(to)}.`);
+  if(ok && ["int2","bgcheck","offer"].includes(to) && to === "int2" && !ivOf(x, to).length){ S.ui.candErr = ""; S.modal = {kind:"cand", id}; renderModal(); toast("Tick who interviews this candidate in Interview 2."); }
+}
+function vInterviews(){
+  const list = myIv().sort((a,b) => (a.interviewAt||"9").localeCompare(b.interviewAt||"9")), pend = myIvPending(), done = list.filter(c => !pend.includes(c));
+  const card = c => { const f = fbOf(c).filter(x => x.empId === S.me).pop();
+    return `<button class="li res" type="button" data-act="iv-open" data-id="${c.id}" style="border-top:1px solid var(--line)"><div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)} · ${esc(stName(c.stage))}${c.interviewAt ? ` · interview ${fmt(c.interviewAt)}` : ""}</span></div></div>
+      <span style="flex:1"></span>${f ? `<span class="pill ${f.decision === "approve" ? "p-approved" : "p-rejected"}">${f.decision === "approve" ? "✓ Approved" : "✕ Rejected"} · ${esc(stName(f.stage))}</span>` : `<span class="pill p-pending">Waiting for your result</span>`}</button>`; };
+  return `<div class="page-h"><div><h1>Interviews</h1><p>Candidates HR asked you to interview. Open one to see the CV and documents and the earlier interview results, then approve or reject with a comment.</p></div></div>
+    <section class="card"><div class="card-h"><h2>To do</h2><span class="tag">${pend.length}</span></div>${pend.length ? `<div class="list">${pend.map(card).join("")}</div>` : `<div class="empty">Nothing waiting for you.</div>`}</section>
+    ${done.length ? `<section class="card"><div class="card-h"><h2>Done</h2><span class="tag">${done.length}</span></div><div class="list">${done.map(card).join("")}</div></section>` : ""}`;
+}
+function mIv(){
+  const c = S.D.candidates.find(x => x.id === S.modal.id); if(!c) return `<div class="md-b"><p>This candidate is no longer available.</p></div><div class="md-f"><button class="btn" type="button" data-act="close">Close</button></div>`;
+  const k = "iv-"+c.id, mine = fbOf(c).find(f => f.empId === S.me && f.stage === c.stage), canAct = ivOf(c, c.stage).some(i => i.empId === S.me) && !["hired","rejected"].includes(c.stage);
+  return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h"><span class="tile c5">${ic("brief")}</span><h2>${esc(c.name)}</h2><span class="pill p-info">${esc(stName(c.stage))}</span><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b stack">
+    <div class="kv"><div><span>Position</span>${esc(c.position)}</div><div><span>Department</span>${esc(c.dept||"—")}</div><div><span>Interview date</span>${c.interviewAt ? fmt(c.interviewAt) : "Ask HR"}</div><div><span>Email</span>${esc(c.email||"—")}</div><div><span>Phone</span>${esc(c.phone||"—")}</div><div><span>Source</span>${esc(c.source||"—")}</div></div>
+    <div><h3 class="sub">Documents</h3>${docLinks(c)}</div>
+    ${c.notes ? `<div><h3 class="sub">Notes from HR</h3><p style="white-space:pre-wrap;margin:0">${esc(c.notes)}</p></div>` : ""}
+    <div><h3 class="sub">Interview history</h3>${ivTimeline(c)}</div>
+    ${canAct ? `<div class="stack" style="gap:8px"><h3 class="sub" style="margin:0">Your result · ${esc(stName(c.stage))}</h3>${mine ? `<p class="small muted" style="margin:0">You already sent “${mine.decision === "approve" ? "Approved" : "Rejected"}”. Sending again replaces it.</p>` : ""}
+      <label class="f full"><span>Comment</span><textarea name="comment" placeholder="Strengths, concerns, salary expectation, when they can start…">${esc(dv(k,"comment",mine?.comment||""))}</textarea></label>
+      ${S.ui.ivErr ? `<ul class="errs"><li>${esc(S.ui.ivErr)}</li></ul>` : ""}</div>` : ""}
+  </div>
+  <div class="md-f"><button class="btn" type="button" data-act="close">Close</button><span style="flex:1"></span>${canAct ? `<button class="btn" type="button" data-act="iv-dec" data-id="${c.id}" data-v="reject" style="color:var(--bad)">${ic("x")}Reject</button><button class="btn ok" type="button" data-act="iv-dec" data-id="${c.id}" data-v="approve">${ic("check")}Approve</button>` : ""}</div></form>`;
+}
+async function ivDecide(id, decision){
+  const c = S.D.candidates.find(x => x.id === id); if(!c) return; const k = "iv-"+id, comment = String(dv(k,"comment","")||"").trim();
+  if(decision === "reject" && !comment){ S.ui.ivErr = "Add a short comment explaining why the candidate doesn't fit."; renderModal(); return; }
+  const uidv = myUid(); if(!uidv){ toast("Your account isn't connected to your profile yet."); return; }
+  const doc = clone((S.R.ivfb||[]).find(d => d.id === uidv) || {id:uidv, empId:S.me, items:{}}); doc.empId = S.me; doc.items = doc.items || {};
+  const f = {candId:id, stage:c.stage, decision, comment, at:new Date().toISOString(), empId:S.me}; doc.items[fbKey(f)] = f;
+  S.ui.ivErr = ""; S.modal = null; delete S.drafts[k];
+  await run(async () => { await store.put("ivfb", doc);
+    const hrs = activeE().filter(e => e.role === "hrd" || e.admin).map(e => e.id).filter(x => x !== S.me);
+    for(const h of hrs) await notify(h, `${first(S.me)} ${decision === "approve" ? "approved" : "rejected"} ${c.name}`, `${c.position} · ${stName(c.stage)}${comment ? " — " + comment.slice(0, 120) : ""}`, "recruitment", c.id, "interview_feedback",
+      {heading:`Interview result: ${c.name}`, intro:`${nm(S.me)} ${decision === "approve" ? "approved" : "rejected"} the candidate after the ${stName(c.stage)}.`, rows:[["Candidate", c.name], ["Position", c.position], ["Result", decision === "approve" ? "Approved" : "Rejected"], ["Comment", comment || "—"]], tone:decision === "approve" ? "ok" : "", cta:{label:"Open recruitment", go:"recruitment", ref:c.id}});
+  }, decision === "approve" ? `${c.name} approved — HR was notified.` : `${c.name} rejected — HR was notified.`);
+}
 function mPos(){
   if(!S.modal.id && !S.modal.nid) S.modal.nid = uid("pos");
   const p = S.D.positions.find(x => x.id === S.modal.id) || posBlank(S.modal.nid);
@@ -3351,6 +3444,13 @@ function mCand(){
     <label class="f"><span>Stage</span><select name="stage" ${ro||c.stage==="hired"?"disabled":""}>${STAGES.filter(s => s[0]!=="hired" || c.stage==="hired").concat([["rejected","Not continued"]]).map(([s,l]) => `<option value="${s}" ${dv(k,"stage",c.stage)===s?"selected":""}>${l}</option>`).join("")}</select></label>
     ${f("appliedAt","Applied on","date")}${f("interviewAt","Next interview date","date")}
     <label class="f full"><span>Notes</span><textarea name="notes" ${ro?"disabled":""}>${esc(dv(k,"notes",c.notes))}</textarea></label></div>
+    ${(() => { const st = dv(k,"stage",c.stage); if(isNew || ["hired","rejected"].includes(st)) return ""; const pool = ivPool({dept:dv(k,"dept",c.dept)}), cur = new Set(ivOf(c, st).map(i => i.empId)), extra = S.drafts[k]?._ivExtra || [];
+      const box = e => `<label class="chk"><input type="checkbox" name="iv:${e.id}" ${dv(k,"iv:"+e.id, cur.has(e.id))?"checked":""} ${ro?"disabled":""}><span>${esc(e.name)} <span class="muted">· ${esc(e.position||"")}${e.dept ? ` · ${esc(e.dept)}` : ""}</span>${S.mode === "db" && !e.userId ? ` <span class="pill p-pending">no HRM account yet</span>` : ""}</span></label>`;
+      const shown = pool.near.concat(pool.other.filter(e => cur.has(e.id) || extra.includes(e.id)));
+      return `<div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Interviewers · ${esc(stName(st))}</h3><p class="small muted" style="margin:0">Tick the manager or supervisor who interviews this candidate. They get a task in the HRM, can see the documents and the history, and approve or reject the candidate.</p>
+        ${shown.length ? shown.map(box).join("") : `<p class="small muted" style="margin:0">No manager or supervisor found in ${esc(dv(k,"dept",c.dept) || "this department")}.</p>`}
+        ${ro ? "" : `<select data-ivadd="${k}" aria-label="Add another interviewer" style="max-width:320px"><option value="">+ Another manager / supervisor…</option>${pool.other.filter(e => !shown.includes(e)).map(e => `<option value="${e.id}">${esc(e.name)} — ${esc(e.position||"")}</option>`).join("")}</select>`}</div>`; })()}
+    ${isNew ? "" : `<div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Interview history</h3>${ivTimeline(c)}</div>`}
     <div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Documents (links)</h3><p class="small muted" style="margin:0">Paste links to the applicant's files (Google Drive, OneDrive…). Set the file's sharing to your company so only HR can open it.</p>${docRows}
       ${ro ? "" : `<div><button class="btn sm" type="button" data-act="cand-doc-add" data-k="${k}">${ic("plus")}Add link</button></div>`}</div>
     ${S.ui.candErr ? `<ul class="errs"><li>${esc(S.ui.candErr)}</li></ul>` : ""}
@@ -3365,9 +3465,21 @@ async function saveCand(id){
   const rows = (S.drafts[k]?._docs || c0.docs || []).map(d => ({label:String(d.label||"").trim(), url:String(d.url||"").trim()})).filter(d => d.label || d.url);
   const bad = rows.find(d => d.url && !safeUrl(d.url)); if(bad){ S.ui.candErr = `“${bad.label || bad.url}”: links must start with https:// (or http://).`; renderModal(); return; }
   c.docs = rows.filter(d => d.url).map(d => ({label:d.label || "Document", url:d.url}));
+  if(c.stage !== (c0.stage && (LEGACY_STAGE[c0.stage] || c0.stage))) c.history = (c0.history||[]).concat([{at:new Date().toISOString(), by:S.me, from:c0.stage ? (LEGACY_STAGE[c0.stage] || c0.stage) : "", to:c.stage}]);
+  const ivIds = Object.keys(S.drafts[k]||{}).filter(x => x.startsWith("iv:")).map(x => x.slice(3)), had = ivOf(c0, c.stage).map(i => i.empId);
+  const want = new Set(had.filter(id => !ivIds.includes(id)).concat(ivIds.filter(id => dv(k,"iv:"+id,false))));
+  const added = [...want].filter(id => !had.includes(id));
+  if(!["hired","rejected"].includes(c.stage)){
+    c.interviewers = (c0.interviewers||[]).filter(i => i.stage !== c.stage).concat([...want].map(id => (c0.interviewers||[]).find(i => i.stage === c.stage && i.empId === id) || {empId:id, uid:emp(id)?.userId || "", stage:c.stage, assignedAt:new Date().toISOString(), by:S.me}));
+    c.interviewers = c.interviewers.map(i => Object.assign({}, i, {uid:i.uid || emp(i.empId)?.userId || ""}));
+    c.interviewerUids = [...new Set(c.interviewers.map(i => i.uid).filter(Boolean))];
+  }
   if(!c.name || !c.position || !c.dept){ S.ui.candErr = "Name, position and department are required."; render(); return; }
   S.ui.candErr = ""; S.modal = null; delete S.drafts[k];
-  await run(async () => { await store.put("candidates", c); audit("candidate_saved", c.name, c.stage); }, `${c.name} saved.`);
+  await run(async () => { await store.put("candidates", c); audit("candidate_saved", c.name, c.stage + (added.length ? ` · interviewers + ${added.map(nm).join(", ")}` : ""));
+    for(const id of added) await notify(id, `Interview: ${c.name}`, `${c.position} · ${stName(c.stage)}${c.interviewAt ? " · " + fmt(c.interviewAt) : ""}`, "interviews", c.id, "interview_assigned",
+      {heading:`Please interview ${c.name}`, intro:`HR asked you to interview a candidate for ${c.position} (${stName(c.stage)}). Open the HRM to see the CV, documents and earlier interview results, then approve or reject.`, rows:[["Candidate", c.name], ["Position", c.position], ["Stage", stName(c.stage)], ["Interview date", c.interviewAt ? fmt(c.interviewAt) : "to be agreed with HR"]], cta:{label:"Open the interview", go:"interviews", ref:c.id}}); },
+    `${c.name} saved.${added.length ? ` ${added.map(first).join(", ")} notified.` : ""}`);
 }
 function nextEmpNo(){ const n = Math.max(0, ...E().map(e => Number((e.empNo||"").replace(/\D/g,"")) || 0)) + 1; return "ONE-" + String(n).padStart(4,"0"); }
 /* When HR corrects the join date of an employee whose current contract started on the old join date,
@@ -3771,7 +3883,7 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
@@ -4257,7 +4369,7 @@ function render(){
   else {
     if(S.mode !== "db" && !emp(S.me)) pickMe();
     if(S.view === "system" && !realAdmin()) S.view = "dashboard";
-    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, payroll:vPayroll, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
+    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, payroll:vPayroll, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
     if(["recruitment","reminders","settings","attendance"].includes(S.view) && !isMgmt()) S.view = "dashboard";
     if(S.view === "directory" && !isLead()) S.view = "dashboard";
     html = (views[S.view] || vDashboard)();
@@ -4302,6 +4414,8 @@ document.addEventListener("click", async ev => {
       if(n && !n.read) run(() => store.put("notifs", Object.assign(clone(n), {read:true})));
       const item = n || notifList().due.find(x => x.id === id); if(!item) return render();
       if(item.view === "profile" && item.ref){ const kd = n ? notifKind(n) : ""; return go("profile", {id:item.ref, tab: kd === "review_ready" ? "performance" : kd === "contract" ? "contract" : kd === "quota" ? "leave" : kd === "note" ? "history" : undefined}); }
+      if(item.view === "interviews" && item.ref){ go("interviews"); S.ui.ivErr = ""; S.modal = {kind:"iv", id:item.ref}; renderModal(); return; }
+      if(item.view === "recruitment" && item.ref && isHR()){ go("recruitment"); S.ui.candErr = ""; S.modal = {kind:"cand", id:item.ref}; renderModal(); return; }
       if(item.view === "announcements" && item.ref){ S.ui["ann-"+item.ref] = true; go("announcements"); markAnnRead([item.ref]); return; }
       if(["approvals","myrequests"].includes(item.view) && item.ref && S.D.requests.some(r => r.id === item.ref)){ go(item.view === "approvals" && isLead() ? "approvals" : "myrequests"); S.modal = {kind:"req", id:item.ref}; return renderModal(); }
       return go(item.view || "dashboard"); }
@@ -4328,6 +4442,8 @@ document.addEventListener("click", async ev => {
     case "review-open": S.ui.rvErr = ""; S.modal = {kind:"review", task:b.dataset.task, emp:b.dataset.emp}; renderModal(); return;
     case "cand-new": S.ui.candErr = ""; S.modal = {kind:"cand", id:null}; renderModal(); return;
     case "pos-new": S.ui.posErr = ""; S.modal = {kind:"pos", id:null}; renderModal(); return;
+    case "iv-open": S.ui.ivErr = ""; S.modal = {kind:"iv", id}; renderModal(); return;
+    case "iv-dec": return ivDecide(id, v);
     case "pos-open": S.ui.posErr = ""; S.modal = {kind:"pos", id}; renderModal(); return;
     case "rec-pos": S.ui.recPos = v; render(); return;
     case "cand-doc-add": { const d = S.drafts[b.dataset.k]; if(d){ d._docs = (d._docs||[]).concat([{label:"", url:""}]); renderModal(); } return; }
@@ -4510,6 +4626,7 @@ document.addEventListener("change", async ev => {
   if(t.id === "doff"){ S.ui.doff = t.value; render(); return; }
   if(t.id === "att-office"){ S.ui.attOffice = t.value; render(); return; }
   if(t.id === "rec-pos"){ S.ui.recPos = t.value; render(); return; }
+  if(t.dataset?.ivadd && t.value){ const d = S.drafts[t.dataset.ivadd] = S.drafts[t.dataset.ivadd] || {}; d._ivExtra = (d._ivExtra||[]).concat([t.value]); d["iv:"+t.value] = true; renderModal(); return; }
   if(t.id === "att-div"){ S.ui.attDiv = t.value; render(); return; }
   if(t.dataset.photo){ if(t.files?.[0]) setPhoto(t.dataset.photo, t.files[0]); return; }
   if(t.id === "logo-file"){ if(t.files?.[0]) setLogo(t.files[0]); return; }
@@ -4575,6 +4692,11 @@ document.addEventListener("change", async ev => {
   if((dk.startsWith("ct-") || dk.startsWith("emp-")) && t.name === "grant"){ renderModal(); return; }
   if(dk.startsWith("qa-")){ if(t.name === "type") delete S.drafts[dk].amount; renderModal(); return; }
 });
+/* recruitment pipeline: drag a candidate card onto another stage (column, stage tab or the "not continued" strip) */
+document.addEventListener("dragstart", ev => { const c = ev.target.closest?.("[data-drag]"); if(!c) return; S.ui.dragCand = c.dataset.drag; ev.dataTransfer.effectAllowed = "move"; try { ev.dataTransfer.setData("text/plain", c.dataset.drag); } catch(e){} c.classList.add("dragging"); document.body.classList.add("dnd"); });
+document.addEventListener("dragend", ev => { ev.target.closest?.("[data-drag]")?.classList.remove("dragging"); document.body.classList.remove("dnd"); document.querySelectorAll(".over").forEach(x => x.classList.remove("over")); });
+document.addEventListener("dragover", ev => { const z = ev.target.closest?.("[data-drop]"); if(!z || !S.ui.dragCand) return; ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; document.querySelectorAll(".over").forEach(x => x !== z && x.classList.remove("over")); z.classList.add("over"); });
+document.addEventListener("drop", ev => { const z = ev.target.closest?.("[data-drop]"); if(!z || !S.ui.dragCand) return; ev.preventDefault(); const id = S.ui.dragCand; S.ui.dragCand = null; z.classList.remove("over"); document.body.classList.remove("dnd"); moveCand(id, z.dataset.drop); });
 document.addEventListener("focusin", ev => { if(ev.target?.type === "date") ev.target._v0 = ev.target.value; });
 document.addEventListener("focusout", ev => {
   const t = ev.target; if(t?.type !== "date" || !t.closest?.("form[data-draft]") || t.value === t._v0) return;
