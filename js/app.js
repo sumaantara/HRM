@@ -359,7 +359,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.16.0", SCHEMA = 2;
+const APP_VERSION = "4.16.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -443,6 +443,7 @@ function fbOf(c){
   for(const d of S.R.ivfb||[]) for(const f of Object.values(d.items||{})) if(f.candId === c.id){ const k = fbKey(f), o = m.get(k); if(!o || (f.at||"") > (o.at||"")) m.set(k, f); }
   return [...m.values()].sort((a,b) => (a.at||"").localeCompare(b.at||""));
 }
+const ivResults = c => fbOf(c).filter(f => f.stage === c.stage && ivOf(c, c.stage).some(i => i.empId === f.empId));
 const ivOf = (c, stage) => (c.interviewers||[]).filter(i => !stage || i.stage === stage);
 const myIv = () => S.D.candidates.filter(c => (c.interviewers||[]).some(i => i.empId === S.me));
 const myIvPending = () => myIv().filter(c => !["hired","rejected"].includes(c.stage) && ivOf(c, c.stage).some(i => i.empId === S.me) && !fbOf(c).some(f => f.empId === S.me && f.stage === c.stage));
@@ -1029,6 +1030,8 @@ function attention(ids, supId){
   const stale = S.D.requests.filter(r => r.status === "pending" && inS(r.empId) && diffDays(String(r.createdAt || t).slice(0,10), t) >= 3);
   if(stale.length) items.push({sev:2, text:`${stale.length} time-off request(s) waiting more than 3 days for approval`, act:"go", v:supId ? "approvals" : "myrequests", p:supId ? "" : "all", btn:"Check"});
   if(!ids){
+    for(const c of S.D.candidates.filter(x => ACTIVE_STAGES.includes(x.stage))) for(const f of ivResults(c)) items.push({sev:f.decision === "approve" ? 2 : 3,
+      text:f.decision === "approve" ? `${nm(f.empId)} APPROVED ${c.name} (${c.position}) in ${stName(f.stage)} — proceed to the next stage` : `${nm(f.empId)} REJECTED ${c.name} (${c.position}) in ${stName(f.stage)} — not recommended`, act:"cand-open", id:c.id, btn:"Open"});
     for(const c of S.D.candidates.filter(x => x.stage === "offer")) items.push({sev:1, text:`${c.name} has an open offer for ${c.position}`, act:"cand-open", id:c.id, btn:"Open"});
     for(const c of S.D.candidates.filter(x => ["int1","int2"].includes(x.stage) && x.interviewAt && diffDays(t, x.interviewAt) >= 0 && diffDays(t, x.interviewAt) <= 7)) items.push({sev:1, text:`Interview with ${c.name} (${c.position}) on ${fmt(c.interviewAt)}`, act:"cand-open", id:c.id, btn:"Open"});
     const lr = S.R.links.filter(l => !l.status || l.status === "pending").length;
@@ -3425,7 +3428,10 @@ function vRecruitment(){
     return `<div class="kcol ${on===k?"on":""}" data-drop="${k}"><h3>${l}<span class="badge zero">${list.length}</span></h3>${list.map(c => `<button class="kc" type="button" data-act="cand-open" data-id="${c.id}" ${isHR() && k !== "hired" ? `draggable="true" data-drag="${c.id}"` : ""}>
       <div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)}</span></div></div>
       <div class="row" style="gap:6px"><span class="tag">${esc(c.dept)}</span><span class="tag">${esc(c.source)}</span>${(c.docs||[]).length ? `<span class="tag">📎 ${c.docs.length}</span>` : ""}</div>
-      ${ivOf(c, k).length ? `<div class="row" style="gap:4px;flex-wrap:wrap">${ivOf(c, k).map(i => { const f = fbOf(c).find(x => x.empId === i.empId && x.stage === k); return `<span class="pill ${!f ? "p-neutral" : f.decision === "approve" ? "p-approved" : "p-rejected"}" title="${!f ? "Waiting for the result" : f.decision === "approve" ? "Approved" : "Rejected"}">${!f ? "⏳" : f.decision === "approve" ? "✓" : "✕"} ${esc(first(i.empId))}</span>`; }).join("")}</div>` : ""}
+      ${ivOf(c, k).length ? `<div class="ivst">${ivOf(c, k).map(i => { const f = fbOf(c).find(x => x.empId === i.empId && x.stage === k);
+        return !f ? `<div class="ivs wait"><b>⏳ Waiting for interview result</b><span>${esc(nm(i.empId))}</span></div>`
+          : f.decision === "approve" ? `<div class="ivs ok"><b>✓ Approved — proceed to next stage</b><span>by ${esc(nm(i.empId))}${f.comment ? ` · “${esc(f.comment.slice(0, 70))}${f.comment.length > 70 ? "…" : ""}”` : ""}</span></div>`
+          : `<div class="ivs no"><b>✕ Rejected — not recommended</b><span>by ${esc(nm(i.empId))}${f.comment ? ` · “${esc(f.comment.slice(0, 70))}${f.comment.length > 70 ? "…" : ""}”` : ""}</span></div>`; }).join("")}</div>` : ""}
       <span class="small muted">${["int1","int2"].includes(k)&&c.interviewAt?`Interview ${fmt(c.interviewAt)}`:k==="hired"&&c.employeeId?`Joined as ${esc(emp(c.employeeId)?.empNo||"employee")}`:`Applied ${fmt(c.appliedAt)}`}</span></button>`).join("") || `<p class="small muted" style="padding:4px">No candidates.</p>`}</div>`; }).join("")}</div>
   ${isHR() ? `<div class="kdrop" data-drop="rejected">✕ Drag a candidate here if they don't continue</div>` : ""}
   ${rej.length ? `<section class="card"><div class="card-h"><h2>Not continued</h2><span class="tag">${rej.length}</span></div><div class="list">${rej.map(c => `<button class="li res" type="button" data-act="cand-open" data-id="${c.id}" style="border-top:1px solid var(--line)"><div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)} · ${esc(c.notes||"")}</span></div></div></button>`).join("")}</div></section>` : ""}`;
@@ -3470,8 +3476,8 @@ async function ivDecide(id, decision){
   const f = {candId:id, stage:c.stage, decision, comment, at:new Date().toISOString(), empId:S.me}; doc.items[fbKey(f)] = f;
   S.ui.ivErr = ""; S.modal = null; delete S.drafts[k];
   await run(async () => { await store.put("ivfb", doc);
-    const hrs = activeE().filter(e => e.role === "hrd" || e.admin).map(e => e.id).filter(x => x !== S.me);
-    for(const h of hrs) await notify(h, `${first(S.me)} ${decision === "approve" ? "approved" : "rejected"} ${c.name}`, `${c.position} · ${stName(c.stage)}${comment ? " — " + comment.slice(0, 120) : ""}`, "recruitment", c.id, "interview_feedback",
+    const hrs = [...new Set(activeE().filter(e => e.role === "hrd" || e.admin).map(e => e.id).concat(ivOf(c, c.stage).filter(i => i.empId === S.me).map(i => i.by).filter(Boolean)))].filter(x => x !== S.me && emp(x));
+    for(const h of hrs) await notify(h, decision === "approve" ? `✓ ${c.name} approved — proceed to next stage` : `✕ ${c.name} rejected — not recommended`, `${stName(c.stage)} by ${nm(S.me)} · ${c.position}${comment ? " — " + comment.slice(0, 120) : ""}`, "recruitment", c.id, "interview_feedback",
       {heading:`Interview result: ${c.name}`, intro:`${nm(S.me)} ${decision === "approve" ? "approved" : "rejected"} the candidate after the ${stName(c.stage)}.`, rows:[["Candidate", c.name], ["Position", c.position], ["Result", decision === "approve" ? "Approved" : "Rejected"], ["Comment", comment || "—"]], tone:decision === "approve" ? "ok" : "", cta:{label:"Open recruitment", go:"recruitment", ref:c.id}});
   }, decision === "approve" ? `${c.name} approved — HR was notified.` : `${c.name} rejected — HR was notified.`);
 }
