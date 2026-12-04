@@ -63,7 +63,7 @@ const DEFAULT_CONFIG = {
     sick:{name:"Sick Leave", track:true, renewal:14, probation:7, unit:"work", paid:true, doc:true, gender:"all", active:true},
     unpaid:{name:"Unpaid Leave", track:false, renewal:0, probation:0, unit:"work", paid:false, doc:false, gender:"all", active:true}
   },
-  wfhMaxPerMonth:8, contractReminderDays:30,
+  wfhMaxPerMonth:8, contractReminderDays:30, contractFlagMonths:6,
   holidays:[{date:"2026-12-25",name:"Christmas Day"},{date:"2027-01-01",name:"New Year's Day"}],
   email:{onTask:true, onRequest:false},
   criteria:["Quality of work","Productivity","Teamwork","Communication","Initiative & ownership"],
@@ -222,12 +222,16 @@ function buildSteps(e, flowKey){
   if(!steps.length){ const a = [hrdApprover(e), byRole("gm")].find(x => x && x.id !== e.id); if(a) steps.push({role:a.role, label:APPROVERS[a.role], approverId:a.id, status:"waiting", note:"", at:null}); }
   return steps;
 }
+/* Fixed-term contracts are flagged from N months before the end (setting, default 6) so HR has time for the
+   pre-renewal review; the last `contractReminderDays` (default 30) turn red. Probation only uses the short window. */
+const flagDays = c => c?.type === "Probation" ? (cfg().contractReminderDays||30) : Math.round(30.44 * (cfg().contractFlagMonths ?? 6));
 function contractState(c){
   if(!c) return {k:"neutral", t:"No contract"};
   if(!c.end) return {k:"active", t:"Permanent"};
   const d = diffDays(today(), c.end);
   if(d < 0) return {k:"expired", t:`Expired ${fmt(c.end)}`, d};
-  if(d <= (cfg().contractReminderDays||30)) return {k:"pending", t:`Ends in ${d} day${d===1?"":"s"}`, d};
+  if(d <= (cfg().contractReminderDays||30)) return {k:"expired", t:`Ends in ${d} day${d===1?"":"s"}`, d, urgent:true};
+  if(d <= flagDays(c)) return {k:"pending", t:d < 60 ? `Ends in ${d} days` : `Ends in ${Math.floor(d/30)} months`, d};
   return {k:"active", t:`Until ${fmt(c.end)}`, d};
 }
 function autoReminders(){
@@ -348,7 +352,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.11.3", SCHEMA = 2;
+const APP_VERSION = "4.12.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -951,7 +955,8 @@ function attention(ids, supId){
   const t = today(), items = [], inS = id => !ids || ids.has(id);
   for(const e of activeE()){ if(!inS(e.id) || !e.contract?.end) continue; const c = e.contract, d = diffDays(t, c.end);
     if(d < 0) items.push({sev:3, text:`${e.name}'s ${c.type} contract expired on ${fmt(c.end)}`, act:"contract-new", id:e.id, btn:isHR()?"Renew":""});
-    else if(d <= (cfg().contractReminderDays || 30)) items.push({sev:2, text:c.type === "Probation" ? `${e.name}'s probation ends in ${d} days — decide on the contract` : `${e.name}'s ${c.type} contract ends in ${d} days`, act:"open-emp", id:e.id, tab:"contract", btn:"Open"}); }
+    else if(d <= (cfg().contractReminderDays || 30)) items.push({sev:2, text:c.type === "Probation" ? `${e.name}'s probation ends in ${d} days — decide on the contract` : `${e.name}'s ${c.type} contract ends in ${d} days`, act:"open-emp", id:e.id, tab:"contract", btn:"Open"});
+    else if(d <= flagDays(c)) items.push({sev:1, text:`${e.name}'s ${c.type} contract ends ${fmt(c.end)} (${Math.floor(d/30)} months) — plan the renewal`, act:"open-emp", id:e.id, tab:"contract", btn:"Open"}); }
   for(const k of S.D.tasks.filter(x => x.status === "open" && (!supId || x.supervisorId === supId))){ const d = diffDays(t, k.due), left = k.memberIds.length - k.done.length;
     if(d < 0) items.push({sev:3, text:`Review “${k.title}” is ${-d} day(s) overdue (${left} pending with ${nm(k.supervisorId)})`, act:"go", v:"reviews", btn:"View"});
     else if(d <= 21) items.push({sev:1, text:`${left} review(s) due ${fmt(k.due)} — ${k.title}`, act:"go", v:"reviews", btn:"View"}); }
@@ -1012,7 +1017,7 @@ function vDashboard(){
   const H = hrMetrics(), t = today();
   const actions = isHR() ? `<button class="btn" type="button" data-act="rem-new">${ic("clock")}Add reminder</button><button class="btn" type="button" data-act="ann-new">${ic("mega")}Announce</button><button class="btn" type="button" data-act="task-new">${ic("star")}Assign review</button><button class="btn" type="button" data-act="cand-new">${ic("brief")}Add candidate</button><button class="btn pri" type="button" data-act="emp-new">${ic("plus")}Add employee</button>`
     : `<button class="btn" type="button" data-act="go" data-v="directory">${ic("users")}Employees</button>`;
-  const ending = activeE().filter(e => e.contract?.end && diffDays(t, e.contract.end) >= 0 && diffDays(t, e.contract.end) <= (cfg().contractReminderDays||30));
+  const ending = activeE().filter(e => e.contract?.end && diffDays(t, e.contract.end) >= 0 && diffDays(t, e.contract.end) <= flagDays(e.contract));
   const pipeline = S.D.candidates.filter(c => ["applied","screening","interview","offer"].includes(c.stage)), positions = [...new Set(pipeline.map(c => c.position))];
   const kpis = `<div class="grid kpis">
     ${kpi("Active employees", H.act.length, `<span class="up">+${H.hires12.length}</span> joined · <span class="down">−${H.exits12.length}</span> left (12 mo)`)}
@@ -1020,7 +1025,7 @@ function vDashboard(){
     ${kpi("Turnover rate", H.turnover.toFixed(1)+"%", `${H.exits12.length} exit(s), last 12 months`)}
     ${kpi("Average tenure", yrsMo(H.tenureAvg), `${H.act.filter(e => e.status === "Probation").length} on probation`)}
     ${kpi("Open positions", positions.length, `${pipeline.length} candidates in pipeline`)}
-    ${kpi("Contracts ending", ending.length, `next ${cfg().contractReminderDays||30} days`, ending.length ? "warn" : "")}
+    ${kpi("Contracts ending", ending.length, `next ${cfg().contractFlagMonths ?? 6} months`, ending.length ? "warn" : "")}
   </div>`;
   const max = Math.max(...H.tr.map(x => x.v), 1);
   const trend = card("Headcount trend", "chart", "c1", `<div class="trend" role="img" aria-label="Headcount over the last 12 months: ${H.tr.map(x => `${x.m} ${x.v}`).join(", ")}">
@@ -3533,7 +3538,7 @@ function vSettings(){
       <td><input type="checkbox" data-cfg="leaveTypes.${k}.active" ${t.active?"checked":""} ${roS?"disabled":""} aria-label="Active"></td></tr>`).join("")}</tbody></table></div>`;
   } else if(tab === "rules"){
     const n = (p, l, h) => `<label class="f"><span>${l}</span><input type="number" min="0" max="365" data-cfg="${p}" value="${p.split(".").reduce((o,x)=>o?.[x], cfg())}" ${ro?"disabled":""}><small>${h}</small></label>`;
-    body = `<div class="card-b fields">${n("wfhMaxPerMonth","WFH days per month","0 means no limit.")}${n("contractReminderDays","Contract reminder (days before end)","Contracts ending within this window show as reminders and on the dashboard.")}</div>`;
+    body = `<div class="card-b fields">${n("wfhMaxPerMonth","WFH days per month","0 means no limit.")}${n("contractFlagMonths","Flag contracts (months before end)","Fixed-term contracts (PKWT) are marked amber from this many months before they end, on the dashboard and lists. Default 6.")}${n("contractReminderDays","Contract reminder (days before end)","The last days before a contract or probation ends: marked red and added to Reminders.")}</div>`;
   } else if(tab === "holidays"){
     const hc = S.ui.holTab || "ID", hs = [...(cfg().holidays||[])].filter(h => hCountry(h) === hc).sort((a,b) => a.date.localeCompare(b.date));
     const years = [...new Set(hs.map(h => h.date.slice(0,4)))], users = activeE().filter(e => !e.system && holCal(e) === hc).length;
