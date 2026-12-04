@@ -35,7 +35,7 @@ A push to `main` is live in about a minute.
 | `supabase/functions/<name>/index.ts` | edge functions (Deno / TypeScript) | yes, then deploy |
 | `supabase/email-templates/` | HTML for Supabase Auth emails (pasted into the dashboard) | yes |
 | `assets/` | logo, icons | yes |
-| `vendor/` | third-party libraries copied in (supabase-js, SheetJS, face-api + models) | no — replace whole files only |
+| `vendor/` | third-party libraries copied in (supabase-js, SheetJS, face-api + models, jsPDF for review PDFs) | no — replace whole files only |
 | `tools/port.py` | one-time script used to port the original single-file app; historical | no |
 
 ### Edge functions

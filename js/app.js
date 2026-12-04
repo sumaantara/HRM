@@ -359,7 +359,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.15.1", SCHEMA = 2;
+const APP_VERSION = "4.16.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1910,7 +1910,76 @@ function mAppr(){
     ${(a.history || []).length ? `<details><summary class="small" style="cursor:pointer">History (${a.history.length})</summary><ul class="tl" style="padding:8px 0 0">${[...a.history].reverse().map(h => `<li><div class="meta"><span class="tag">${esc(h.action)}</span><span>${fmt(String(h.at).slice(0, 10))}</span><span>${esc(h.by ? nm(h.by) : "HRM")}</span></div>${h.note ? `<p>${esc(h.note)}</p>` : ""}</li>`).join("")}</ul></details>` : ""}
     ${S.ui.apErr ? `<ul class="errs"><li>${esc(S.ui.apErr)}</li></ul>` : ""}
   </div>
-  <div class="md-f"><button class="btn" type="button" data-act="close">Close</button>${can ? `<button class="btn" type="button" data-act="ap-save" data-id="${esc(a.id)}">Save draft</button><button class="btn pri" type="button" data-act="ap-share" data-id="${esc(a.id)}">${ic("users")}Share in session</button>` : ""}</div></form>`;
+  <div class="md-f"><button class="btn" type="button" data-act="close">Close</button>${a.status !== "scheduled" && a.status !== "cancelled" ? `<button class="btn" type="button" data-act="ap-pdf" data-id="${esc(a.id)}">${ic("download")}Download PDF</button>` : ""}${can ? `<button class="btn" type="button" data-act="ap-save" data-id="${esc(a.id)}">Save draft</button><button class="btn pri" type="button" data-act="ap-share" data-id="${esc(a.id)}">${ic("users")}Share in session</button>` : ""}</div></form>`;
+}
+/* ---------- review → PDF (built in the browser with jsPDF; same people who can open the review can download it) ---------- */
+let pdfP = null;
+function loadPDF(){
+  if(window.jspdf?.jsPDF?.API?.autoTable) return Promise.resolve(window.jspdf.jsPDF);
+  return pdfP = pdfP || new Promise((res, rej) => {
+    const add = src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+    add("vendor/jspdf/jspdf.umd.min.js").then(() => add("vendor/jspdf/jspdf.plugin.autotable.min.js")).then(() => res(window.jspdf.jsPDF)).catch(e => { pdfP = null; rej(e); });
+  });
+}
+async function imgData(src){
+  if(!src) return null; if(/^data:image\//.test(src)) return src;
+  return new Promise(r => { const im = new Image(); im.onload = () => { try { const c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext("2d").drawImage(im, 0, 0); r(c.toDataURL("image/png")); } catch(e){ r(null); } }; im.onerror = () => r(null); im.src = src; });
+}
+async function apPdf(id){
+  const a = apOf(id); if(!a) return; const e = emp(a.empId) || {};
+  let JsPDF; try { JsPDF = await loadPDF(); } catch(err){ toast("Couldn't load the PDF tool. Check your connection and try again."); return; }
+  const T = x => String(x ?? "").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[—]/g, "-").replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF\u2013\u2022\u20AC]/g, "");
+  const d = new JsPDF({unit:"mm", format:"a4"}), W = 210, M = 16, CW = W - 2 * M, C = company();
+  const ink = [33, 37, 52], mute = [110, 116, 135], line = [222, 225, 232], acc = [52, 84, 209];
+  let y = M;
+  const logo = await imgData(C.logo || "assets/logo.png");
+  if(logo){ try { const pr = d.getImageProperties(logo), h = 11, w = Math.min(60, h * pr.width / pr.height); d.addImage(logo, "PNG", M, y, w, h); } catch(err){} }
+  d.setFont("helvetica", "bold"); d.setFontSize(12); d.setTextColor(...ink); d.text(T(C.name || "ONEderland"), W - M, y + 5, {align:"right"});
+  d.setFont("helvetica", "normal"); d.setFontSize(8.5); d.setTextColor(...mute); d.text("Human Resources · Confidential", W - M, y + 10, {align:"right"});
+  y += 15; d.setDrawColor(...acc); d.setLineWidth(.8); d.line(M, y, W - M, y); y += 9;
+  d.setFont("helvetica", "bold"); d.setFontSize(16); d.setTextColor(...ink); d.text(T(apTitle(a)), M, y); y += 6;
+  d.setFont("helvetica", "normal"); d.setFontSize(9.5); d.setTextColor(...mute);
+  d.text(T(`Status: ${(AP_STATUS[a.status] || [a.status])[0]}  ·  Due ${fmt(a.due)}${a.sessionDate ? `  ·  Session ${fmt(a.sessionDate)}` : ""}`), M, y); y += 5;
+  const tbl = (o) => { d.autoTable(Object.assign({startY:y, margin:{left:M, right:M}, theme:"grid", styles:{font:"helvetica", fontSize:9, cellPadding:2.2, textColor:ink, lineColor:line, lineWidth:.2, valign:"top"},
+    headStyles:{fillColor:[241, 243, 248], textColor:ink, fontStyle:"bold"}}, o)); y = d.lastAutoTable.finalY + 6; };
+  const head = t => { if(y > 265){ d.addPage(); y = M; } d.setFont("helvetica", "bold"); d.setFontSize(11); d.setTextColor(...acc); d.text(T(t), M, y); y += 2.5; };
+  const para = (label, text) => { if(!String(text || "").trim()) return; head(label); tbl({body:[[T(text)]], theme:"plain", styles:{font:"helvetica", fontSize:9.5, cellPadding:{top:2, bottom:1, left:0, right:0}, textColor:ink}}); };
+  const att = apAttendance(a), init = a.kind === "probation" && a.stage !== "initial" ? apOf(`${a.empId}-prob-initial`) : null;
+  y += 2; tbl({theme:"plain", styles:{font:"helvetica", fontSize:9.5, cellPadding:1.6, textColor:ink}, columnStyles:{0:{textColor:mute, cellWidth:34}, 2:{textColor:mute, cellWidth:30}},
+    body:[["Employee", T(e.name), "Employee ID", T(e.empNo || "-")], ["Position", T(`${e.position || "-"} · ${jobOf(e)}`), "Department", T([e.dept, e.division].filter(Boolean).join(" · ") || "-")],
+      ["Office", T(e.office || "-"), "Joined", T(fmt(e.joinDate))], ["Contract", T(e.contract?.type ? `${e.contract.type}${e.contract.end ? " until " + fmt(e.contract.end) : ""}` : "-"), "Reviewer", T(a.reviewerId ? nm(a.reviewerId) : "-")]]
+      .concat(att ? [["Attendance", {content:T(`${a.kind === "probation" ? "Since joining" : "Last 6 months"}: ${att.rate}% · ${att.present} present, ${att.late} late, ${att.absent} absent, ${att.leave} leave, ${att.wfh} WFH`), colSpan:3}]] : [])});
+  if(a.kind === "probation" && a.stage === "initial"){
+    head("Onboarding activities"); tbl({head:[["Activity", "Status", "Note"]], columnStyles:{1:{cellWidth:30}}, body:AP_ACTS.map(([k, l]) => [T(l), T((AP_ACT_ST.find(x => x[0] === (a.acts?.[k]?.st || "todo")) || [, ""])[1]), T(a.acts?.[k]?.note || "")])});
+    para("Probation objectives", a.objectives);
+  } else {
+    if(init?.objectives) para("Probation objectives agreed at the start", init.objectives);
+    const items = apItems(a), score = apScore(items, a.scores || {}), band = apBand(score);
+    head(a.kind === "probation" ? "Competencies" : "KPI scorecard");
+    tbl({head:[["#", a.kind === "probation" ? "Competency" : "KPI"].concat(a.kind !== "probation" ? ["Weight"] : []).concat(["Score", "Evidence / example"])],
+      columnStyles:a.kind !== "probation" ? {0:{cellWidth:8}, 2:{cellWidth:16, halign:"center"}, 3:{cellWidth:34}} : {0:{cellWidth:8}, 2:{cellWidth:38}},
+      body:items.map(([k, l, w], i) => { const n = Number(a.scores?.[k]) || 0; return [String(i + 1), T(l)].concat(a.kind !== "probation" ? [w + "%"] : []).concat([n ? `${n} - ${AP_SCALE[n - 1][1]}` : "-", T(a.kpiNotes?.[k] || "")]); }),
+      foot:[[{content:`${a.kind === "probation" ? "Average" : "Weighted score"}: ${score ? score.toFixed(2) : "-"}${band ? `   ·   Rating ${band[0]} - ${band[1]}` : ""}`, colSpan:a.kind !== "probation" ? 5 : 4, styles:{halign:"right", fontStyle:"bold", fillColor:[241, 243, 248], textColor:ink}}]]});
+    if(a.kind === "midterm" && band) para("Salary guide", `This score suggests ${band[2]} (A 8-10% · B 5-7% · C 3-4% · D 0% with a development plan · E 0% with a PIP). The final increase is approved by HRD / GM.`);
+    para("Strengths", a.strengths); para("Areas to improve", a.improvements); para(a.kind === "probation" ? "Plan until the next review" : "Goals & development plan", a.goals);
+  }
+  head(a.kind === "probation" && a.stage === "initial" ? "Status after onboarding" : "Recommendation");
+  tbl({theme:"plain", styles:{font:"helvetica", fontSize:9.5, cellPadding:1.6, textColor:ink}, columnStyles:{0:{textColor:mute, cellWidth:52}},
+    body:[["Reviewer's recommendation", T(a.decision || "-")]].concat(a.kind === "midterm" && a.raisePct !== undefined && a.raisePct !== "" ? [["Proposed increase", `${a.raisePct}%`]] : []).concat(a.kind === "renewal" && a.renewMonths ? [["Renewal length", `${a.renewMonths} months`]] : [])});
+  para("Session notes", a.sessionNotes);
+  if(a.ackAt || a.employeeComment) para("Employee acknowledgement", `${a.ackAt ? `Acknowledged on ${fmt(a.ackAt.slice(0, 10))}.` : "Not acknowledged yet."}${a.employeeComment ? `\nComment: ${a.employeeComment}` : ""}`);
+  if(a.status === "closed") para("HR sign-off", `Signed off by ${nm(a.hrBy)} on ${fmt((a.hrAt || "").slice(0, 10))}.\nFinal decision: ${a.hrDecision || a.decision || "-"}${a.kind === "midterm" && a.hrRaise !== undefined && a.hrRaise !== "" ? `\nApproved increase: ${a.hrRaise}%` : ""}${a.hrNote ? `\n${a.hrNote}` : ""}`);
+  // signatures
+  if(y > 240){ d.addPage(); y = M + 4; } y += 6;
+  const sw = (CW - 12) / 3, sig = [["Reviewer", a.reviewerId ? nm(a.reviewerId) : "", a.sharedAt], ["Employee", e.name, a.ackAt], ["HRD", a.hrBy ? nm(a.hrBy) : "", a.hrAt]];
+  sig.forEach(([role, name, at], i) => { const x = M + i * (sw + 6); d.setFont("helvetica", "normal"); d.setFontSize(9); d.setTextColor(...mute); d.text(role, x, y);
+    d.setDrawColor(...line); d.setLineWidth(.3); d.line(x, y + 20, x + sw, y + 20); d.setTextColor(...ink); d.setFont("helvetica", "bold"); d.text(T(name || " "), x, y + 25);
+    d.setFont("helvetica", "normal"); d.setTextColor(...mute); d.text(at ? `Date: ${fmt(String(at).slice(0, 10))}` : "Date:", x, y + 30); });
+  const n = d.getNumberOfPages();
+  for(let i = 1; i <= n; i++){ d.setPage(i); d.setFont("helvetica", "normal"); d.setFontSize(7.5); d.setTextColor(...mute);
+    d.text(T(`Confidential - ${C.name || "ONEderland"} HRM · generated ${fmt(today())} by ${nm(S.me)}`), M, 290); d.text(`Page ${i} of ${n}`, W - M, 290, {align:"right"}); }
+  const fname = `Review_${(e.name || "employee").replace(/[^A-Za-z0-9]+/g, "_")}_${apTitle(a).replace(/[^A-Za-z0-9]+/g, "_")}_${a.due || today()}.pdf`.replace(/_+/g, "_");
+  d.save(fname); audit("review_pdf", `${e.empNo || ""} ${e.name || ""}`, apTitle(a));
 }
 function apCollect(a){
   const k = "ap-" + a.id, g = (n, d) => dv(k, n, a[n] ?? d), items = apItems(a), x = clone(a);
@@ -4453,6 +4522,7 @@ document.addEventListener("click", async ev => {
     case "pos-new": S.ui.posErr = ""; S.modal = {kind:"pos", id:null}; renderModal(); return;
     case "iv-open": S.ui.ivErr = ""; S.modal = {kind:"iv", id}; renderModal(); return;
     case "cand-move": return moveCand(id, v);
+    case "ap-pdf": return apPdf(id);
     case "iv-dec": return ivDecide(id, v);
     case "pos-open": S.ui.posErr = ""; S.modal = {kind:"pos", id}; renderModal(); return;
     case "rec-pos": S.ui.recPos = v; render(); return;
