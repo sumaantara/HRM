@@ -352,7 +352,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.12.0", SCHEMA = 2;
+const APP_VERSION = "4.13.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1453,7 +1453,7 @@ function pContract(e){
   const hist = [...(e.contracts||[])].sort((a,b) => (b.start||"").localeCompare(a.start||""));
   const rems = S.D.reminders.filter(r => r.empId === e.id && !r.done).concat(autoReminders().filter(r => r.empId === e.id));
   return `<div class="grid split"><section class="card"><div class="card-h"><h2>Current contract</h2><span class="pill p-${cs.k}">${esc(cs.t)}</span>
-      ${isHR() ? `<button class="btn sm" type="button" data-act="contract-new" data-id="${e.id}">${ic("plus")}New / renew</button>` : ""}</div>
+      ${isHR() && e.contract ? `<button class="btn sm" type="button" data-act="contract-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : ""}${isHR() ? `<button class="btn sm" type="button" data-act="contract-new" data-id="${e.id}">${ic("plus")}New / renew</button>` : ""}</div>
     <div class="card-b kv"><div><span>Type</span>${esc(c.type||"—")}</div><div><span>Contract no.</span>${esc(c.no||"—")}</div><div><span>Start</span>${fmt(c.start)}</div><div><span>End</span>${c.end?fmt(c.end):"Permanent (PKWTT)"}</div>
       ${c.end ? `<div><span>Remaining</span>${cs.d >= 0 ? `${cs.d} days` : "Expired"}</div>` : ""}</div>
     <div class="card-h" style="border-top:1px solid var(--line)"><h2>Contract history</h2></div>
@@ -3303,6 +3303,13 @@ async function saveCand(id){
   await run(async () => { await store.put("candidates", c); audit("candidate_saved", c.name, c.stage); }, `${c.name} saved.`);
 }
 function nextEmpNo(){ const n = Math.max(0, ...E().map(e => Number((e.empNo||"").replace(/\D/g,"")) || 0)) + 1; return "ONE-" + String(n).padStart(4,"0"); }
+/* When HR corrects the join date of an employee whose current contract started on the old join date,
+   the contract moves by the same number of days (if HR leaves the box ticked). */
+function joinShift(e0, nj){
+  if(!e0 || !e0.contract?.start || !e0.joinDate || !nj || !/^(19|20)\d\d-\d\d-\d\d$/.test(nj) || nj === e0.joinDate || e0.contract.start !== e0.joinDate) return null;
+  const n = diffDays(e0.joinDate, nj);
+  return {n, start:nj, end:e0.contract.end ? addDays(e0.contract.end, n) : null};
+}
 function mEmp(){
   const fromCand = S.modal.cand ? S.D.candidates.find(c => c.id === S.modal.cand) : null;
   const e0 = S.modal.id ? emp(S.modal.id) : null, isNew = !e0, k = "emp-" + (S.modal.id || S.modal.cand || "new");
@@ -3321,6 +3328,7 @@ function mEmp(){
     ${isAdmin() ? `<label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="hrAdmin" ${dv(k,"hrAdmin",base.role==="hrd")?"checked":""}><span><b>HRD access</b><br><span class="small muted">Manages employees, quotas, recruitment, attendance and HR settings.</span></span></label>`
       : `<div class="f"><span>System access</span><span class="small muted" style="padding-top:8px">${base.role==="hrd" ? "HRD access" : "Standard"} · only Admin can change this</span></div>`}
     ${f("joinDate","Join date","date")}${f("birthDate","Date of birth","date")}${f("address","Address","text","full")}
+    ${(() => { const sh = joinShift(e0, dv(k,"joinDate",base.joinDate)); return sh ? `<label class="chk" style="grid-column:1/-1"><input type="checkbox" name="shiftContract" ${dv(k,"shiftContract",true)?"checked":""}><span>Also move the ${esc(e0.contract.type)} contract: start ${fmt(e0.contract.start)} → <b>${fmt(sh.start)}</b>${sh.end ? `, end ${fmt(e0.contract.end)} → <b>${fmt(sh.end)}</b>` : ""} (the contract started on the old join date)</span></label>` : ""; })()}
     <label class="f"><span>Status</span><select name="status">${["Probation","Active","Resigned"].map(s => `<option ${dv(k,"status",base.status)===s?"selected":""}>${s}</option>`).join("")}</select></label>
     ${dv(k,"status",base.status) === "Resigned" ? `${f("exitDate","Last working day","date")}<label class="f"><span>Exit reason</span><input type="text" name="exitReason" value="${esc(dv(k,"exitReason",base.exitReason||""))}" placeholder="e.g. Resigned, contract ended"></label>` : ""}</div>
     ${isNew ? `<div><h3 style="margin-bottom:10px">First contract</h3><div class="fields">
@@ -3404,6 +3412,10 @@ async function saveEmp(){
   { const mine = attNames(e.attName); const dup = mine.length && E().find(x => x.id !== e.id && x.status !== "Resigned" && attNames(x.attName).some(n => mine.includes(n)));
     if(dup){ S.ui.empErr = `The attendance name “${e.attName}” is already used by ${dup.name}${dup.office ? ` (${dup.office})` : ""}. People can scan at any office, so attendance names must be unique across the company — use e.g. “Siti R”, and change it on the machine too.`; render(); return; } }
   let p = e.supervisorId, hop = 0; while(p && hop++ < 50){ if(p === e.id){ S.ui.empErr = "That supervisor would create a reporting loop."; render(); return; } p = emp(p)?.supervisorId; }
+  let shifted = "";
+  if(e0 && isHR()){ const sh = joinShift(e0, e.joinDate);
+    if(sh && dv(k,"shiftContract",true)){ shifted = patchContract(e, {start:sh.start, end:sh.end});
+      if(shifted) e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`Join date corrected ${fmt(e0.joinDate)} → ${fmt(e.joinDate)}; ${e0.contract.type} contract moved: ${shifted}.`}]); } }
   if(!e0){
     const ctype = dv(k,"ctype","Probation"), cstart = dv(k,"cstart", e.joinDate), cend = ctype === "PKWTT" ? null : dv(k,"cend", addDays(cstart, ctype==="Probation"?90:365));
     const c = {type:ctype, no:(dv(k,"cno","")||"").trim(), start:cstart, end:cend}; e.contract = c; e.contracts = [c];
@@ -3415,13 +3427,46 @@ async function saveEmp(){
   const changed = e0 ? Object.keys(e).filter(x => JSON.stringify(e[x]) !== JSON.stringify(e0[x]) && !["rev","updatedAt","updatedBy"].includes(x)) : [];
   await run(async () => {
     await store.put("employees", e);
-    audit(e0 ? "employee_updated" : fromCand ? "employee_hired" : "employee_created", `${e.empNo} ${e.name}`, e0 ? "changed: " + changed.join(", ") : "");
+    audit(e0 ? "employee_updated" : fromCand ? "employee_hired" : "employee_created", `${e.empNo} ${e.name}`, e0 ? "changed: " + changed.join(", ") + (shifted ? ` · contract moved: ${shifted}` : "") : "");
     if(fromCand){ const c = clone(fromCand); c.stage = "hired"; c.employeeId = e.id; await store.put("candidates", c); }
     if(!e0 && e.supervisorId) await notify(e.supervisorId, `New team member: ${e.name}`, `${e.position} · starts ${fmt(e.joinDate)}`, "profile", e.id, "team_member",
       {heading:`${e.name} is joining your team`, intro:`${e.name} was added to the HRM with you as their direct supervisor.`, rows:[["Position", e.position || "—"], ["Department", e.dept || "—"], ["Office", e.office || "—"], ["Start date", fmt(e.joinDate)]], tone:"ok", cta:{label:"View profile", go:"profile", ref:e.id}});
   }, fromCand ? `${e.name} hired as ${e.empNo}.` : `${e.name} saved.`);
   if(!e0) go("profile", {id:e.id});
   if(autoInvite() && (!e0 || (e0.email || "").toLowerCase() !== (e.email || "").toLowerCase()) && canInvite(emp(e.id))) inviteEmp(e.id);
+}
+/* Correct the CURRENT contract (typo in the number or dates) — no new history entry, no leave quota. */
+function mContractEdit(){
+  const e = emp(S.modal.id), c = e.contract || {}, k = "cte-"+e.id;
+  return `<form data-draft="${k}" data-submit="ctedit" novalidate><div class="md-h"><span class="tile c2">${ic("edit")}</span><h2>Edit contract · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b"><div class="note">${ic("info")}<div>Use this to fix a mistake in the current ${esc(c.type || "")} contract. Nothing is added to the contract history or the leave quota. For an extension or a new contract use <b>New / renew</b>.</div></div>
+    <div class="fields"><label class="f"><span>Contract type</span><input type="text" value="${esc(c.type || "")}" disabled></label>
+    <label class="f"><span>Contract no.</span><input type="text" name="no" value="${esc(dv(k,"no",c.no||""))}"></label>
+    <label class="f"><span>Start</span><input type="date" name="start" value="${esc(dv(k,"start",c.start||""))}"></label>
+    ${c.end ? `<label class="f"><span>End</span><input type="date" name="end" value="${esc(dv(k,"end",c.end))}"></label>` : ""}</div></div>
+  <div class="md-f"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save changes</button></div></form>`;
+}
+/* Replace contract `old` by `nw` in e.contract and in its history entry; returns a short "what changed" text or "". */
+function patchContract(e, nw){
+  const old = e.contract; if(!old) return "";
+  const diff = [["no","Contract no."],["start","Start"],["end","End"]].filter(([f]) => f in nw && (old[f]||"") !== (nw[f]||"")).map(([f,l]) => `${l} ${f==="no" ? (old[f]||"—") : fmt(old[f])} → ${f==="no" ? (nw[f]||"—") : fmt(nw[f])}`);
+  if(!diff.length) return "";
+  const hist = e.contracts || [], same = x => x.type === old.type && (x.no||"") === (old.no||"") && x.start === old.start && (x.end||null) === (old.end||null);
+  let i = -1; for(let j = hist.length - 1; j >= 0; j--) if(same(hist[j])){ i = j; break; }
+  e.contract = Object.assign({}, old, nw); e.contracts = i >= 0 ? hist.map((x, j) => j === i ? e.contract : x) : hist.concat([e.contract]);
+  return diff.join(", ");
+}
+async function saveContractEdit(){
+  if(staleRev(S.modal.id)) return;
+  const e = clone(emp(S.modal.id)), k = "cte-"+e.id, c = e.contract || {};
+  const nw = {no:(dv(k,"no",c.no||"")||"").trim(), start:dv(k,"start",c.start||""), end:c.end ? dv(k,"end",c.end) : null};
+  if(!nw.start){ toast("Add the start date."); return; }
+  if(nw.end && nw.end < nw.start){ toast("End date must be after the start date."); return; }
+  const what = patchContract(e, nw);
+  if(!what){ S.modal = null; delete S.drafts[k]; renderModal(); toast("Nothing changed."); return; }
+  e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`${c.type} contract corrected: ${what}.`}]);
+  S.modal = null; delete S.drafts[k];
+  await run(async () => { await store.put("employees", e); audit("contract_corrected", `${e.empNo} ${e.name}`, what); }, "Contract updated.");
 }
 function mContract(){
   const e = emp(S.modal.id), k = "ct-"+e.id, type = dv(k,"type","PKWT"), start = dv(k,"start", e.contract?.end ? addDays(e.contract.end,1) : today());
@@ -3629,7 +3674,7 @@ async function setCfg(path, value){
 /* ================= modal & render ================= */
 /* ---- forms: required fields (*), shake on missing, confirm before an accidental close ---- */
 const REQ = {cand:["name","position","dept"], emp:["name","position","dept","division","office","jobLevel","joinDate","exitDate"], task:["kind","title","period","supervisorId","due"],
-  rem:["title","date"], ann:["title","body"], quota:["amount","reason"], contract:["type","start","end"], note:["text","date"], review:["strengths","improvements"], hol:["date","name"], link:["no","name"], apply:["start","end"]};
+  rem:["title","date"], ann:["title","body"], quota:["amount","reason"], contract:["type","start","end"], ctedit:["start","end"], note:["text","date"], review:["strengths","improvements"], hol:["date","name"], link:["no","name"], apply:["start","end"]};
 function decorate(root){
   if(!root) return;
   for(const d of root.querySelectorAll('input[type="date"]')){ if(!d.max) d.max = "9999-12-31"; }   // year: 4 digits
@@ -3659,7 +3704,7 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, emp:mEmp, contract:mContract, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
@@ -4242,6 +4287,7 @@ document.addEventListener("click", async ev => {
     case "emp-delete": if(!realAdmin()) return; S.ui.delErr = ""; delete S.drafts.empdel; S.modal = {kind:"empdel", id}; renderModal(); return;
     case "emp-edit": S.ui.empErr = ""; S.modal = {kind:"emp", id, rev:emp(id)?.rev}; renderModal(); return;
     case "contract-new": S.modal = {kind:"contract", id, rev:emp(id)?.rev}; renderModal(); return;
+    case "contract-edit": if(!isHR() || !emp(id)?.contract) return; S.modal = {kind:"ctedit", id, rev:emp(id)?.rev}; renderModal(); return;
     case "quota-adj": if(!isHR()) return; S.ui.qErr = ""; delete S.drafts["qa-"+id]; S.modal = {kind:"quota", id, type:v, rev:emp(id)?.rev}; renderModal(); return;
     case "rem-new": S.drafts.rem = {}; S.ui.remErr = ""; S.modal = {kind:"rem", emp:b.dataset.emp}; renderModal(); return;
     case "rem-done": case "rem-undo": { const r = S.D.reminders.find(x => x.id === id); if(r) await run(() => store.put("reminders", Object.assign(clone(r), {done: act === "rem-done"})), act === "rem-done" ? "Marked as done." : "Reminder reopened."); return; }
@@ -4471,6 +4517,7 @@ document.addEventListener("submit", async ev => {
   if(s === "consent") return saveConsent();
   if(s === "pinset") return savePin();
   if(s === "contract") return saveContract();
+  if(s === "ctedit") return saveContractEdit();
   if(s === "quota") return saveQuota();
   if(s === "ann") return saveAnn();
   if((s === "job" || s === "org") && !isAdmin()) return;
