@@ -371,7 +371,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.17.1", SCHEMA = 2;
+const APP_VERSION = "4.18.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -455,6 +455,7 @@ function fbOf(c){
   for(const d of S.R.ivfb||[]) for(const f of Object.values(d.items||{})) if(f.candId === c.id){ const k = fbKey(f), o = m.get(k); if(!o || (f.at||"") > (o.at||"")) m.set(k, f); }
   return [...m.values()].sort((a,b) => (a.at||"").localeCompare(b.at||""));
 }
+const ivStage = c => IV_STAGES.includes(c.stage) ? c.stage : c.stage === "rejected" && IV_STAGES.includes(c.rejection?.from) ? c.rejection.from : null;
 const ivResults = c => fbOf(c).filter(f => f.stage === c.stage && ivOf(c, c.stage).some(i => i.empId === f.empId));
 const ivOf = (c, stage) => (c.interviewers||[]).filter(i => !stage || i.stage === stage);
 const myIv = () => S.D.candidates.filter(c => (c.interviewers||[]).some(i => i.empId === S.me));
@@ -483,7 +484,7 @@ function ivTimeline(c){
       + (h.to === "rejected" ? `<div class="small" style="margin-top:4px"><span class="pill p-rejected">${esc(rejName(h.reason))}</span>${h.note ? ` <span style="white-space:pre-wrap">${esc(h.note)}</span>` : ""}</div>` : "")
       + (h.from && h.to !== "rejected" && h.note ? `<div class="small" style="margin-top:4px;white-space:pre-wrap"><span class="muted">HR notes · ${esc(stName(h.from))}:</span> ${esc(h.note)}</div>` : "")
       + (h.from && h.interviewAt ? `<div class="small muted">Interview was on ${fmt(h.interviewAt)}</div>` : "")}))
-    .concat(fbOf(c).map(f => ({at:f.at, html:`<span class="pill ${f.decision === "approve" ? "p-approved" : "p-rejected"}">${f.decision === "approve" ? "✓ Approved" : "✕ Rejected"}</span> <b style="font-weight:600">${esc(nm(f.empId))}</b> <span class="muted">· ${esc(stName(f.stage))}</span>${f.comment ? `<div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(f.comment)}</div>` : ""}`})))
+    .concat(fbOf(c).map(f => ({at:f.at, html:`<span class="pill ${f.decision === "approve" ? "p-approved" : "p-rejected"}">${f.decision === "approve" ? "✓ Approved" : "✕ Rejected"}</span> <b style="font-weight:600">${esc(nm(f.empId))}</b> <span class="muted">· ${esc(stName(f.stage))}${(f.edits||[]).length ? ` · edited — was ${f.edits.map(x => `${x.decision === "approve" ? "Approved" : "Rejected"} on ${fmt(String(x.at).slice(0,10))}${x.comment ? ` (“${esc(x.comment.slice(0, 80))}”)` : ""}`).join(", ")}` : ""}</span>${f.comment ? `<div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(f.comment)}</div>` : ""}`})))
     .sort((a,b) => (a.at||"").localeCompare(b.at||""));
   return ev.length ? `<div class="stack" style="gap:10px">${ev.map(e => `<div style="border-left:3px solid var(--line);padding-left:10px"><div class="small muted">${e.at ? fmt(String(e.at).slice(0,10)) : ""}</div>${e.html}</div>`).join("")}</div>` : `<p class="small muted" style="margin:0">No interview results yet.</p>`;
 }
@@ -3511,38 +3512,42 @@ function vInterviews(){
   const list = myIv().sort((a,b) => (a.interviewAt||"9").localeCompare(b.interviewAt||"9")), pend = myIvPending(), done = list.filter(c => !pend.includes(c));
   const card = c => { const f = fbOf(c).filter(x => x.empId === S.me).pop();
     return `<button class="li res" type="button" data-act="iv-open" data-id="${c.id}" style="border-top:1px solid var(--line)"><div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)} · ${esc(stName(c.stage))}${c.interviewAt ? ` · interview ${fmt(c.interviewAt)}` : ""}</span></div></div>
-      <span style="flex:1"></span>${f ? `<span class="pill ${f.decision === "approve" ? "p-approved" : "p-rejected"}">${f.decision === "approve" ? "✓ Approved" : "✕ Rejected"} · ${esc(stName(f.stage))}</span>` : `<span class="pill p-pending">Waiting for your result</span>`}</button>`; };
+      <span style="flex:1"></span>${f ? `<span class="pill ${f.decision === "approve" ? "p-approved" : "p-rejected"}">${f.decision === "approve" ? "✓ Approved" : "✕ Rejected"} · ${esc(stName(f.stage))}${(f.edits||[]).length ? " · edited" : ""}</span>${ivStage(c) === f.stage ? `<span class="small muted" style="margin-left:6px">can still be edited</span>` : ""}` : `<span class="pill p-pending">Waiting for your result</span>`}</button>`; };
   return `<div class="page-h"><div><h1>Interviews</h1><p>Candidates HR asked you to interview. Open one to see the CV and documents and the earlier interview results, then approve or reject with a comment.</p></div></div>
     <section class="card"><div class="card-h"><h2>To do</h2><span class="tag">${pend.length}</span></div>${pend.length ? `<div class="list">${pend.map(card).join("")}</div>` : `<div class="empty">Nothing waiting for you.</div>`}</section>
     ${done.length ? `<section class="card"><div class="card-h"><h2>Done</h2><span class="tag">${done.length}</span></div><div class="list">${done.map(card).join("")}</div></section>` : ""}`;
 }
 function mIv(){
   const c = S.D.candidates.find(x => x.id === S.modal.id); if(!c) return `<div class="md-b"><p>This candidate is no longer available.</p></div><div class="md-f"><button class="btn" type="button" data-act="close">Close</button></div>`;
-  const k = "iv-"+c.id, mine = fbOf(c).find(f => f.empId === S.me && f.stage === c.stage), canAct = ivOf(c, c.stage).some(i => i.empId === S.me) && !["hired","rejected"].includes(c.stage);
+  const fst = ivStage(c), k = "iv-"+c.id, mine = fst && fbOf(c).find(f => f.empId === S.me && f.stage === fst), canAct = !!fst && ivOf(c, fst).some(i => i.empId === S.me), editing = !mine || S.ui.ivEdit === c.id;
   return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h"><span class="tile c5">${ic("brief")}</span><h2>${esc(c.name)}</h2><span class="pill p-info">${esc(stName(c.stage))}</span><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b stack">${stageBar(c, false)}
     <div class="kv"><div><span>Position</span>${esc(c.position)}</div><div><span>Department</span>${esc(c.dept||"—")}</div><div><span>Interview date</span>${c.interviewAt ? fmt(c.interviewAt) : "Ask HR"}</div><div><span>Email</span>${esc(c.email||"—")}</div><div><span>Phone</span>${esc(c.phone||"—")}</div><div><span>Source</span>${esc(c.source||"—")}</div></div>
     <div><h3 class="sub">Documents</h3>${docLinks(c)}</div>
     ${(() => { const ns = STAGES.map(([st]) => [st, stageNote(c, st)]).filter(x => x[1]); return ns.length ? `<div><h3 class="sub">Notes from HR</h3>${ns.map(([st, t]) => `<p style="white-space:pre-wrap;margin:0 0 6px"><span class="muted">${esc(stName(st))}:</span> ${esc(t)}</p>`).join("")}</div>` : ""; })()}
     <div><h3 class="sub">Interview history</h3>${ivTimeline(c)}</div>
-    ${canAct ? `<div class="stack" style="gap:8px"><h3 class="sub" style="margin:0">Your result · ${esc(stName(c.stage))}</h3>${mine ? `<p class="small muted" style="margin:0">You already sent “${mine.decision === "approve" ? "Approved" : "Rejected"}”. Sending again replaces it.</p>` : ""}
+    ${canAct && mine && !editing ? `<div class="card" style="border-color:${mine.decision === "approve" ? "var(--ok)" : "var(--bad)"}"><div class="card-b stack" style="gap:6px"><div class="row" style="gap:8px;align-items:center"><b>Your result · ${esc(stName(fst))}</b><span class="pill ${mine.decision === "approve" ? "p-approved" : "p-rejected"}">${mine.decision === "approve" ? "✓ Approved" : "✕ Rejected"}</span><span class="small muted">${fmt(String(mine.at).slice(0,10))}</span><span style="flex:1"></span><button class="btn sm" type="button" data-act="iv-edit" data-id="${c.id}">${ic("edit")}Edit response</button></div>${mine.comment ? `<p style="white-space:pre-wrap;margin:0">${esc(mine.comment)}</p>` : ""}${c.stage === "rejected" ? `<p class="small muted" style="margin:0">HR marked this candidate “Not continued”. If you change your answer to Approved, HR is told and can reopen the candidate.</p>` : ""}</div></div>` : ""}
+    ${canAct && editing ? `<div class="stack" style="gap:8px"><h3 class="sub" style="margin:0">${mine ? "Edit your response" : "Your result"} · ${esc(stName(fst))}</h3>${mine ? `<p class="small muted" style="margin:0">Your earlier answer (“${mine.decision === "approve" ? "Approved" : "Rejected"}”) stays in the history; HR is told about the change.</p>` : ""}
       <label class="f full"><span>Comment</span><textarea name="comment" placeholder="Strengths, concerns, salary expectation, when they can start…">${esc(dv(k,"comment",mine?.comment||""))}</textarea></label>
       ${S.ui.ivErr ? `<ul class="errs"><li>${esc(S.ui.ivErr)}</li></ul>` : ""}</div>` : ""}
   </div>
-  <div class="md-f"><button class="btn" type="button" data-act="close">Close</button><span style="flex:1"></span>${canAct ? `<button class="btn" type="button" data-act="iv-dec" data-id="${c.id}" data-v="reject" style="color:var(--bad)">${ic("x")}Reject</button><button class="btn ok" type="button" data-act="iv-dec" data-id="${c.id}" data-v="approve">${ic("check")}Approve</button>` : ""}</div></form>`;
+  <div class="md-f"><button class="btn" type="button" data-act="close">Close</button><span style="flex:1"></span>${canAct && editing ? `${mine ? `<button class="btn" type="button" data-act="iv-edit-cancel">Cancel edit</button>` : ""}<button class="btn" type="button" data-act="iv-dec" data-id="${c.id}" data-v="reject" style="color:var(--bad)">${ic("x")}Reject</button><button class="btn ok" type="button" data-act="iv-dec" data-id="${c.id}" data-v="approve">${ic("check")}Approve</button>` : ""}</div></form>`;
 }
 async function ivDecide(id, decision){
   const c = S.D.candidates.find(x => x.id === id); if(!c) return; const k = "iv-"+id, comment = String(dv(k,"comment","")||"").trim();
   if(decision === "reject" && !comment){ S.ui.ivErr = "Add a short comment explaining why the candidate doesn't fit."; renderModal(); return; }
   const uidv = myUid(); if(!uidv){ toast("Your account isn't connected to your profile yet."); return; }
   const doc = clone((S.R.ivfb||[]).find(d => d.id === uidv) || {id:uidv, empId:S.me, items:{}}); doc.empId = S.me; doc.items = doc.items || {};
-  const f = {candId:id, stage:c.stage, decision, comment, at:new Date().toISOString(), empId:S.me}; doc.items[fbKey(f)] = f;
-  S.ui.ivErr = ""; S.modal = null; delete S.drafts[k];
+  const fst = ivStage(c); if(!fst){ toast("This candidate has moved past your interview."); return; }
+  const f = {candId:id, stage:fst, decision, comment, at:new Date().toISOString(), empId:S.me}, prev = doc.items[fbKey(f)] || fbOf(c).find(x => fbKey(x) === fbKey(f));
+  if(prev){ f.edits = (prev.edits || []).concat([{decision:prev.decision, comment:prev.comment, at:prev.at}]); }
+  doc.items[fbKey(f)] = f; const changed = prev && prev.decision !== decision;
+  S.ui.ivErr = ""; S.ui.ivEdit = null; S.modal = null; delete S.drafts[k];
   await run(async () => { await store.put("ivfb", doc);
     const hrs = [...new Set(activeE().filter(e => e.role === "hrd" || e.admin).map(e => e.id).concat(ivOf(c, c.stage).filter(i => i.empId === S.me).map(i => i.by).filter(Boolean)))].filter(x => x !== S.me && emp(x));
-    for(const h of hrs) await notify(h, decision === "approve" ? `✓ ${c.name} approved — proceed to next stage` : `✕ ${c.name} rejected — not recommended`, `${stName(c.stage)} by ${nm(S.me)} · ${c.position}${comment ? " — " + comment.slice(0, 120) : ""}`, "recruitment", c.id, "interview_feedback",
-      {heading:`Interview result: ${c.name}`, intro:`${nm(S.me)} ${decision === "approve" ? "approved" : "rejected"} the candidate after the ${stName(c.stage)}.`, rows:[["Candidate", c.name], ["Position", c.position], ["Result", decision === "approve" ? "Approved" : "Rejected"], ["Comment", comment || "—"]], tone:decision === "approve" ? "ok" : "", cta:{label:"Open recruitment", go:"recruitment", ref:c.id}});
-  }, decision === "approve" ? `${c.name} approved — HR was notified.` : `${c.name} rejected — HR was notified.`);
+    for(const h of hrs) await notify(h, (changed ? "Changed: " : prev ? "Updated: " : "") + (decision === "approve" ? `✓ ${c.name} approved — proceed to next stage` : `✕ ${c.name} rejected — not recommended`), `${stName(fst)} by ${nm(S.me)}${changed ? ` (was ${prev.decision === "approve" ? "Approved" : "Rejected"})` : ""}${c.stage === "rejected" && decision === "approve" ? " · candidate is Not continued — reopen to proceed" : ""} · ${c.position}${comment ? " — " + comment.slice(0, 120) : ""}`, "recruitment", c.id, "interview_feedback",
+      {heading:`Interview result: ${c.name}`, intro:`${nm(S.me)} ${changed ? "changed their answer and now " : ""}${decision === "approve" ? "approved" : "rejected"} the candidate after the ${stName(fst)}.${c.stage === "rejected" && decision === "approve" ? " The candidate is marked Not continued — reopen them in the HRM to proceed." : ""}`, rows:[["Candidate", c.name], ["Position", c.position], ["Result", decision === "approve" ? "Approved" : "Rejected"], ["Comment", comment || "—"]], tone:decision === "approve" ? "ok" : "", cta:{label:"Open recruitment", go:"recruitment", ref:c.id}});
+  }, `${prev ? "Response updated" : decision === "approve" ? `${c.name} approved` : `${c.name} rejected`} — HR was notified.`);
 }
 function mPos(){
   if(!S.modal.id && !S.modal.nid) S.modal.nid = uid("pos");
@@ -3601,7 +3606,8 @@ function mCand(){
       return `<div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Interviewers · ${esc(stName(st))}</h3><p class="small muted" style="margin:0">Tick the manager or supervisor who interviews this candidate. They get a task in the HRM, can see the documents and the history, and approve or reject the candidate.</p>
         ${shown.length ? shown.map(box).join("") : `<p class="small muted" style="margin:0">No manager or supervisor found in ${esc(dv(k,"dept",c.dept) || "this department")}.</p>`}
         ${ro ? "" : `<select data-ivadd="${k}" aria-label="Add another interviewer" style="max-width:320px"><option value="">+ Another manager / supervisor…</option>${pool.other.filter(e => !shown.includes(e)).map(e => `<option value="${e.id}">${esc(e.name)} — ${esc(e.position||"")}</option>`).join("")}</select>`}</div>`; })()}
-    ${isNew ? "" : `<div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Interview history</h3>${ivTimeline(c)}</div>`}
+    ${isNew ? "" : `<div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Interview history</h3>${ivTimeline(c)}
+      ${!ro0 && ivStage(c) ? fbOf(c).filter(f => f.stage === ivStage(c) && f.decision === "reject").map(f => `<div><button class="btn sm" type="button" data-act="iv-askagain" data-id="${c.id}" data-v="${f.empId}">${ic("edit")}Ask ${esc(first(f.empId))} to review the answer again</button></div>`).join("") : ""}</div>`}
     <div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Documents (links)</h3><p class="small muted" style="margin:0">Paste links to the applicant's files (Google Drive, OneDrive…). Set the file's sharing to your company so only HR can open it.</p>${docRows}
       ${ro0 ? "" : `<div><button class="btn sm" type="button" data-act="cand-doc-add" data-k="${k}">${ic("plus")}Add link</button></div>`}</div>
     ${S.ui.candErr ? `<ul class="errs"><li>${esc(S.ui.candErr)}</li></ul>` : ""}
@@ -4597,13 +4603,18 @@ document.addEventListener("click", async ev => {
     case "review-open": S.ui.rvErr = ""; S.modal = {kind:"review", task:b.dataset.task, emp:b.dataset.emp}; renderModal(); return;
     case "cand-new": S.ui.candErr = ""; S.modal = {kind:"cand", id:null}; renderModal(); return;
     case "pos-new": S.ui.posErr = ""; S.modal = {kind:"pos", id:null}; renderModal(); return;
-    case "iv-open": S.ui.ivErr = ""; S.modal = {kind:"iv", id}; renderModal(); return;
+    case "iv-open": S.ui.ivErr = ""; S.ui.ivEdit = null; S.modal = {kind:"iv", id}; renderModal(); return;
     case "cand-move": return moveCand(id, v);
     case "cand-rej-save": { const k = "rej-" + id, reason = dv(k,"reason", fbOf(S.D.candidates.find(x => x.id === id) || {}).some(f => f.decision === "reject") ? "interviewer" : ""), note = String(dv(k,"note","")||"").trim();
       if(!reason){ S.ui.rejErr = "Choose the reason."; renderModal(); return; } S.modal = null; delete S.drafts[k]; return moveCand(id, "rejected", {reason, note}); }
     case "rej-export": return rejExport();
     case "ap-pdf": return apPdf(id);
     case "iv-dec": return ivDecide(id, v);
+    case "iv-edit": S.ui.ivEdit = id; S.ui.ivErr = ""; renderModal(); return;
+    case "iv-edit-cancel": S.ui.ivEdit = null; S.ui.ivErr = ""; renderModal(); return;
+    case "iv-askagain": { const c = S.D.candidates.find(x => x.id === id); if(!c || !isHR()) return;
+      await run(() => notify(v, `Please review your answer: ${c.name}`, `${stName(ivStage(c))} · HR asks whether you'd reconsider — open it and use “Edit response”`, "interviews", c.id, "interview_assigned",
+        {heading:`HR asks you to look at ${c.name} again`, intro:`You rejected ${c.name} (${c.position}) after the ${stName(ivStage(c))}. HR would like you to review that answer — for example because the position is hard to fill or an answer was chosen by mistake. Open the candidate and use “Edit response” to keep or change it.`, rows:[["Candidate", c.name], ["Position", c.position]], cta:{label:"Open the interview", go:"interviews", ref:c.id}}), `${first(v)} was asked to review the answer.`); return; }
     case "pos-open": S.ui.posErr = ""; S.modal = {kind:"pos", id}; renderModal(); return;
     case "rec-pos": S.ui.recPos = v; render(); return;
     case "cand-doc-add": { const d = S.drafts[b.dataset.k]; if(d){ d._docs = (d._docs||[]).concat([{label:"", url:""}]); renderModal(); } return; }
