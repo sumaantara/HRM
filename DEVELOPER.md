@@ -89,6 +89,7 @@ Every record is a JSON document addressed by a path `collection/id`. Main collec
 | `private` | `private/e10` | confidential part (contract details, phone, date of birth, notes) — HR only |
 | `requests` | `requests/r123` | leave / WFH with approval steps |
 | `attendance` | `attendance/e10_2026-11` | one doc per person per month; `days[date]` holds machine scans `mp`, tablet scans `kp` / `kh` |
+| `candidates` | `candidates/c12`, `candidates/pos…` | HR only. Candidates (stages Interview 1 → Interview 2 → Background Check → Offer → Hired, document links in `docs`) **and** open positions (`kind:"position"`, applicant count) |
 | `reviews`, `appraisals` | | performance |
 | `payslips`, `payruns` | `payslips/e10_2026-09` | payroll only (level 99, through the `payslip` function) |
 | `faces`, `kioskpin`, `kiosks` | | face descriptors / PIN hashes / tablets — never readable from the app |

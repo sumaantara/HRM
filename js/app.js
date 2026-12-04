@@ -44,7 +44,12 @@ const ic = (n, cls="") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden
 /* ================= constants ================= */
 const ROLES = {employee:"Employee", supervisor:"Supervisor", hrd:"HRD", gm:"General Manager"};
 const APPROVERS = {supervisor:"Direct Supervisor", hrd:"HRD", gm:"General Manager"};
-const STAGES = [["applied","Applied"],["screening","Screening"],["interview","Interview"],["offer","Offer"],["hired","Hired"]];
+const STAGES = [["int1","Interview 1"],["int2","Interview 2"],["bgcheck","Background Check"],["offer","Offer"],["hired","Hired"]];
+const ACTIVE_STAGES = ["int1","int2","bgcheck","offer"];
+const LEGACY_STAGE = {applied:"int1", screening:"int1", interview:"int2"};   // records saved before Dec 2026
+/* Open positions are stored in the candidates collection (same HR-only access) with kind "position". */
+const isPos = x => x && x.kind === "position";
+const POS_STATUS = {open:["Open","p-approved"], hold:["On hold","p-pending"], closed:["Closed","p-neutral"]};
 const NOTE_KINDS = ["Training","Note","Achievement","Warning","Session","Contract"];
 const REM_TYPES = {contract:"Contract", probation:"Probation", training:"Training session", review:"Performance review", other:"Other"};
 const RECS = ["Exceeds expectations","Meets expectations","Needs improvement","Pass probation","Extend probation","Do not continue"];
@@ -77,7 +82,7 @@ const DEFAULT_CONFIG = {
 
 /* ================= state ================= */
 const S = {
-  mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
+  mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],positions:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
   R:{employees:[],private:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ingest:null,sync:null},
   pv:{}, P:{}, prof:{}, profAsk:new Set(), errors:[], mySubs:[], uid:null, who:null, user:null, canEdit:false, canWrite:null, isOwner:false, realEmpId:null, preview:null, loadedAll:false, offline:false,
   config:clone(DEFAULT_CONFIG), me:null, view:"dashboard", prm:{}, pop:null, modal:null, drafts:{}, ui:{}, loaded:{}, q:""
@@ -352,7 +357,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.13.0", SCHEMA = 2;
+const APP_VERSION = "4.14.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -419,6 +424,8 @@ function rebuild(){
     S.D.reminders = [...rs.values()];
   }
   for(const c of ["requests","candidates","tasks","notifs","announcements","attendance","attImports","backups"]) S.D[c] = R[c];
+  S.D.positions = (R.candidates||[]).filter(isPos);
+  S.D.candidates = (R.candidates||[]).filter(x => !isPos(x)).map(c => LEGACY_STAGE[c.stage] ? Object.assign({}, c, {stage:LEGACY_STAGE[c.stage]}) : c);
 }
 const pendingReview = (taskId, empId) => (S.mySubs||[]).some(s => s.kind === "review" && s.taskId === taskId && s.empId === empId && !String(s.state).startsWith("rejected"));
 
@@ -715,11 +722,13 @@ function sample(){
   ];
   const cand = (id, name, position, dept, source, stage, appliedAt, extra={}) => Object.assign({id, name, email:name.toLowerCase().split(" ")[0]+"@example.com", phone:"", position, dept, source, stage, appliedAt, interviewAt:"", notes:"", example:true}, extra);
   const candidates = [
-    cand("c1","Rani Oktaviani","Graphic Designer","Strategy & Growth","LinkedIn","interview","2026-10-02",{interviewAt:"2026-10-23",notes:"Strong portfolio in hospitality brands. User interview with Gede on 23 Oct."}),
+    cand("c1","Rani Oktaviani","Graphic Designer","Strategy & Growth","LinkedIn","interview","2026-10-02",{positionId:"pos1", docs:[{label:"CV", url:"https://example.com/cv.pdf"}], interviewAt:"2026-10-23",notes:"Strong portfolio in hospitality brands. User interview with Gede on 23 Oct."}),
     cand("c2","Yoga Mahendra","Finance Staff","Finance","Jobstreet","applied","2026-10-18"),
-    cand("c3","Ayu Paramita","Operations Staff","Operations","Referral","offer","2026-09-20",{notes:"Offer sent 15 Oct, expected start 2 Nov."}),
+    cand("c3","Ayu Paramita","Operations Staff","Operations","Referral","offer","2026-09-20",{positionId:"pos2", notes:"Offer sent 15 Oct, expected start 2 Nov."}),
     cand("c4","Dimas Prasetyo","Data Analyst","Strategy & Growth","Glints","screening","2026-10-12",{notes:"SQL test scheduled."}),
-    cand("c5","Fajar Nugroho","Operations Staff","Operations","Walk-in","rejected","2026-09-15",{notes:"Not available for shift work."})
+    cand("c5","Fajar Nugroho","Operations Staff","Operations","Walk-in","rejected","2026-09-15",{notes:"Not available for shift work."}),
+    {id:"pos1", kind:"position", title:"Graphic Designer", dept:"Strategy & Growth", office:"", headcount:1, applicants:23, status:"open", openedAt:"2026-09-25", jdLink:"", notes:"", example:true},
+    {id:"pos2", kind:"position", title:"Operations Staff", dept:"Operations", office:"", headcount:2, applicants:41, status:"open", openedAt:"2026-09-01", jdLink:"", notes:"Shift work.", example:true}
   ];
   const tasks = [
     {id:"t1",title:"Probation review — Komang Wira",kind:"Probation",period:"Probation 2026",supervisorId:"e04",memberIds:["e06"],done:[],due:"2026-11-09",message:"Please complete before the probation end date so we can decide on the PKWT contract.",createdBy:"e02",createdAt:"2026-10-19T09:00:00+08:00",status:"open",email:"sent",example:true},
@@ -964,7 +973,7 @@ function attention(ids, supId){
   if(stale.length) items.push({sev:2, text:`${stale.length} time-off request(s) waiting more than 3 days for approval`, act:"go", v:supId ? "approvals" : "myrequests", p:supId ? "" : "all", btn:"Check"});
   if(!ids){
     for(const c of S.D.candidates.filter(x => x.stage === "offer")) items.push({sev:1, text:`${c.name} has an open offer for ${c.position}`, act:"cand-open", id:c.id, btn:"Open"});
-    for(const c of S.D.candidates.filter(x => x.stage === "interview" && x.interviewAt && diffDays(t, x.interviewAt) >= 0 && diffDays(t, x.interviewAt) <= 7)) items.push({sev:1, text:`Interview with ${c.name} (${c.position}) on ${fmt(c.interviewAt)}`, act:"cand-open", id:c.id, btn:"Open"});
+    for(const c of S.D.candidates.filter(x => ["int1","int2"].includes(x.stage) && x.interviewAt && diffDays(t, x.interviewAt) >= 0 && diffDays(t, x.interviewAt) <= 7)) items.push({sev:1, text:`Interview with ${c.name} (${c.position}) on ${fmt(c.interviewAt)}`, act:"cand-open", id:c.id, btn:"Open"});
     const lr = S.R.links.filter(l => !l.status || l.status === "pending").length;
     if(lr && S.canEdit) items.push({sev:2, text:`${lr} account connect request(s) waiting for approval`, act:"go", v:"directory", btn:"Review"});
     const nolink = activeE().filter(e => !e.userId).length;
@@ -1018,13 +1027,13 @@ function vDashboard(){
   const actions = isHR() ? `<button class="btn" type="button" data-act="rem-new">${ic("clock")}Add reminder</button><button class="btn" type="button" data-act="ann-new">${ic("mega")}Announce</button><button class="btn" type="button" data-act="task-new">${ic("star")}Assign review</button><button class="btn" type="button" data-act="cand-new">${ic("brief")}Add candidate</button><button class="btn pri" type="button" data-act="emp-new">${ic("plus")}Add employee</button>`
     : `<button class="btn" type="button" data-act="go" data-v="directory">${ic("users")}Employees</button>`;
   const ending = activeE().filter(e => e.contract?.end && diffDays(t, e.contract.end) >= 0 && diffDays(t, e.contract.end) <= flagDays(e.contract));
-  const pipeline = S.D.candidates.filter(c => ["applied","screening","interview","offer"].includes(c.stage)), positions = [...new Set(pipeline.map(c => c.position))];
+  const pipeline = S.D.candidates.filter(c => ACTIVE_STAGES.includes(c.stage)), openPos = S.D.positions.filter(p => p.status === "open"), positions = openPos.length ? openPos.map(p => p.title) : [...new Set(pipeline.map(c => c.position))];
   const kpis = `<div class="grid kpis">
     ${kpi("Active employees", H.act.length, `<span class="up">+${H.hires12.length}</span> joined · <span class="down">−${H.exits12.length}</span> left (12 mo)`)}
     ${kpi("New hires "+t.slice(0,4), H.hiresYTD.length, H.upcoming.length ? `${H.upcoming.length} starting soon` : "Year to date")}
     ${kpi("Turnover rate", H.turnover.toFixed(1)+"%", `${H.exits12.length} exit(s), last 12 months`)}
     ${kpi("Average tenure", yrsMo(H.tenureAvg), `${H.act.filter(e => e.status === "Probation").length} on probation`)}
-    ${kpi("Open positions", positions.length, `${pipeline.length} candidates in pipeline`)}
+    ${kpi("Open positions", positions.length, `${openPos.reduce((n, p) => n + (Number(p.applicants)||0), 0) || pipeline.length} ${openPos.length ? "applicants" : "candidates in pipeline"}`)}
     ${kpi("Contracts ending", ending.length, `next ${cfg().contractFlagMonths ?? 6} months`, ending.length ? "warn" : "")}
   </div>`;
   const max = Math.max(...H.tr.map(x => x.v), 1);
@@ -3266,38 +3275,96 @@ async function markAnnRead(ids){
 }
 
 /* ---------- recruitment ---------- */
+const posCands = p => S.D.candidates.filter(c => c.positionId === p.id);
+const posHired = p => posCands(p).filter(c => c.stage === "hired").length;
 function vRecruitment(){
-  const on = S.ui.stage || "applied", rej = S.D.candidates.filter(c => c.stage === "rejected");
-  return `<div class="page-h"><div><h1>Recruitment</h1><p>Track candidates from application to offer. Hiring a candidate creates their employee record, contract and onboarding history.</p></div>
+  const on = S.ui.stage || "int1", fp = S.ui.recPos || "", posF = c => !fp || c.positionId === fp;
+  const cands = S.D.candidates.filter(posF), rej = cands.filter(c => c.stage === "rejected");
+  const pos = [...S.D.positions].sort((a,b) => (a.status === "open" ? 0 : a.status === "hold" ? 1 : 2) - (b.status === "open" ? 0 : b.status === "hold" ? 1 : 2) || (b.openedAt||"").localeCompare(a.openedAt||""));
+  const posTable = `<section class="card"><div class="card-h"><span class="tile c5">${ic("brief")}</span><h2>Open positions</h2><span class="tag">${S.D.positions.filter(p => p.status === "open").length} open</span><span style="flex:1"></span>${isHR() ? `<button class="btn sm" type="button" data-act="pos-new">${ic("plus")}Add position</button>` : ""}</div>
+    ${pos.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Position</th><th>Department · Office</th><th class="r">Needed</th><th class="r">Applicants</th><th class="r">In process</th><th class="r">Hired</th><th>Status</th><th>Opened</th><th></th></tr></thead><tbody>${pos.map(p => { const st = POS_STATUS[p.status] || POS_STATUS.open, inP = posCands(p).filter(c => ACTIVE_STAGES.includes(c.stage)).length, h = posHired(p);
+      return `<tr><td data-l="Position"><b style="font-weight:600">${esc(p.title)}</b>${p.jdLink ? ` <a class="small" href="${esc(p.jdLink)}" target="_blank" rel="noopener noreferrer">Job description ↗</a>` : ""}</td><td data-l="Department">${esc(p.dept||"—")}${p.office ? ` · ${esc(p.office)}` : ""}</td>
+        <td data-l="Needed" class="r num">${Number(p.headcount)||1}</td><td data-l="Applicants" class="r num"><b style="font-weight:600">${Number(p.applicants)||0}</b>${isHR() && p.status !== "closed" ? ` <button class="btn sm" type="button" data-act="pos-app" data-id="${p.id}" title="One more applicant">+1</button>` : ""}</td>
+        <td data-l="In process" class="r num"><button class="btn link" type="button" data-act="rec-pos" data-v="${p.id}">${inP}</button></td><td data-l="Hired" class="r num">${h} / ${Number(p.headcount)||1}</td>
+        <td data-l="Status"><span class="pill ${h >= (Number(p.headcount)||1) && p.status === "open" ? "p-info" : st[1]}">${h >= (Number(p.headcount)||1) && p.status === "open" ? "Filled — close it?" : st[0]}</span></td><td data-l="Opened" class="nw">${fmt(p.openedAt)}</td>
+        <td class="r">${isHR() ? `<button class="btn link" type="button" data-act="pos-open" data-id="${p.id}">Edit</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`
+      : `<div class="empty">No positions yet. Add the roles you're hiring for so every HR member sees them and the number of applicants.</div>`}</section>`;
+  return `<div class="page-h"><div><h1>Recruitment</h1><p>Open positions with the number of applicants, and the candidates who passed the first interview — from Interview 1 to Hired. Hiring a candidate creates their employee record, contract and onboarding history.</p></div>
     ${isHR() ? `<button class="btn pri" type="button" data-act="cand-new">${ic("plus")}Add candidate</button>` : ""}</div>
-  <div class="seg kseg" role="group" aria-label="Stage">${STAGES.map(([k,l]) => `<button type="button" data-act="stage" data-v="${k}" aria-pressed="${on===k}">${l} <span class="muted">${S.D.candidates.filter(c => c.stage===k).length}</span></button>`).join("")}</div>
-  <div class="kan">${STAGES.map(([k,l]) => { const list = S.D.candidates.filter(c => c.stage === k).sort((a,b) => b.appliedAt.localeCompare(a.appliedAt));
+  ${posTable}
+  <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0;font-size:1.05rem">Candidates</h2><span class="small muted">Only add applicants who passed Interview 1 — the others are just counted on the position.</span><span style="flex:1"></span>
+    <select id="rec-pos" aria-label="Filter by position" style="width:auto;max-width:280px"><option value="">All positions</option>${S.D.positions.map(p => `<option value="${p.id}" ${fp===p.id?"selected":""}>${esc(p.title)}</option>`).join("")}</select></div>
+  <div class="seg kseg" role="group" aria-label="Stage">${STAGES.map(([k,l]) => `<button type="button" data-act="stage" data-v="${k}" aria-pressed="${on===k}">${l} <span class="muted">${cands.filter(c => c.stage===k).length}</span></button>`).join("")}</div>
+  <div class="kan">${STAGES.map(([k,l]) => { const list = cands.filter(c => c.stage === k).sort((a,b) => (b.appliedAt||"").localeCompare(a.appliedAt||""));
     return `<div class="kcol ${on===k?"on":""}"><h3>${l}<span class="badge zero">${list.length}</span></h3>${list.map(c => `<button class="kc" type="button" data-act="cand-open" data-id="${c.id}">
       <div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)}</span></div></div>
-      <div class="row" style="gap:6px"><span class="tag">${esc(c.dept)}</span><span class="tag">${esc(c.source)}</span></div>
-      <span class="small muted">${k==="interview"&&c.interviewAt?`Interview ${fmt(c.interviewAt)}`:k==="hired"&&c.employeeId?`Joined as ${esc(emp(c.employeeId)?.empNo||"employee")}`:`Applied ${fmt(c.appliedAt)}`}</span></button>`).join("") || `<p class="small muted" style="padding:4px">No candidates.</p>`}</div>`; }).join("")}</div>
+      <div class="row" style="gap:6px"><span class="tag">${esc(c.dept)}</span><span class="tag">${esc(c.source)}</span>${(c.docs||[]).length ? `<span class="tag">📎 ${c.docs.length}</span>` : ""}</div>
+      <span class="small muted">${["int1","int2"].includes(k)&&c.interviewAt?`Interview ${fmt(c.interviewAt)}`:k==="hired"&&c.employeeId?`Joined as ${esc(emp(c.employeeId)?.empNo||"employee")}`:`Applied ${fmt(c.appliedAt)}`}</span></button>`).join("") || `<p class="small muted" style="padding:4px">No candidates.</p>`}</div>`; }).join("")}</div>
   ${rej.length ? `<section class="card"><div class="card-h"><h2>Not continued</h2><span class="tag">${rej.length}</span></div><div class="list">${rej.map(c => `<button class="li res" type="button" data-act="cand-open" data-id="${c.id}" style="border-top:1px solid var(--line)"><div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)} · ${esc(c.notes||"")}</span></div></div></button>`).join("")}</div></section>` : ""}`;
+}
+const posBlank = id => ({id, title:"", dept:"", office:"", headcount:1, applicants:0, status:"open", openedAt:today(), jdLink:"", notes:""});
+function mPos(){
+  if(!S.modal.id && !S.modal.nid) S.modal.nid = uid("pos");
+  const p = S.D.positions.find(x => x.id === S.modal.id) || posBlank(S.modal.nid);
+  const k = "pos-"+p.id, isNew = !S.D.positions.some(x => x.id === p.id), depts = [...new Set(E().map(e => e.dept).filter(Boolean))], offices = cfg().offices || [...new Set(E().map(e => e.office).filter(Boolean))];
+  const f = (n, l, type="text", extra="", more="") => `<label class="f ${extra}"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k,n,p[n] ?? ""))}" ${more}></label>`;
+  return `<form data-draft="${k}" data-submit="pos" data-id="${p.id}" novalidate><div class="md-h"><span class="tile c5">${ic("brief")}</span><h2>${isNew ? "New position" : esc(p.title)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b"><div class="fields">${f("title","Position","text","full")}
+    <label class="f"><span>Department</span><input type="text" name="dept" list="dl-pdept" value="${esc(dv(k,"dept",p.dept||""))}"><datalist id="dl-pdept">${depts.map(d => `<option value="${esc(d)}">`).join("")}</datalist></label>
+    <label class="f"><span>Office</span><select name="office"><option value="">—</option>${offices.map(o => `<option ${dv(k,"office",p.office||"")===o?"selected":""}>${esc(o)}</option>`).join("")}</select></label>
+    ${f("headcount","People needed","number","",'min="1" max="999"')}${f("applicants","Applicants so far","number","",'min="0" max="99999"')}
+    <label class="f"><span>Status</span><select name="status">${Object.entries(POS_STATUS).map(([v,[l]]) => `<option value="${v}" ${dv(k,"status",p.status)===v?"selected":""}>${l}</option>`).join("")}</select></label>
+    ${f("openedAt","Opened on","date")}${f("jdLink","Job description / posting link","text","full",'inputmode="url" placeholder="https://…"')}
+    <label class="f full"><span>Notes</span><textarea name="notes">${esc(dv(k,"notes",p.notes||""))}</textarea></label></div>
+    <p class="small muted">Count every applicant here (CVs received, first interviews). Only those who pass Interview 1 get a candidate profile.</p>
+    ${S.ui.posErr ? `<ul class="errs"><li>${esc(S.ui.posErr)}</li></ul>` : ""}</div>
+  <div class="md-f">${!isNew && !posCands(p).length ? `<button class="btn" type="button" data-act="pos-del" data-id="${p.id}">${ic("trash")}Delete</button>` : ""}<span style="flex:1"></span><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save</button></div></form>`;
+}
+const safeUrl = u => { const v = String(u||"").trim(); return /^https?:\/\/[^\s<>"']+$/i.test(v) ? v : ""; };
+async function savePos(id){
+  const k = "pos-"+id, p0 = S.D.positions.find(x => x.id === id) || Object.assign(posBlank(id), {kind:"position", createdAt:new Date().toISOString(), createdBy:S.me});
+  const p = clone(p0); p.kind = "position";
+  for(const n of ["title","dept","office","status","openedAt","jdLink","notes"]) p[n] = (dv(k,n,p0[n]||"")||"").toString().trim();
+  p.headcount = Math.max(1, Math.round(Number(dv(k,"headcount",p0.headcount ?? 1))) || 1); p.applicants = Math.max(0, Math.round(Number(dv(k,"applicants",p0.applicants ?? 0))) || 0);
+  if(!POS_STATUS[p.status]) p.status = "open";
+  if(!p.title || !p.dept){ S.ui.posErr = "Position and department are required."; renderModal(); return; }
+  if(p.jdLink && !safeUrl(p.jdLink)){ S.ui.posErr = "The link must start with https:// (or http://)."; renderModal(); return; }
+  if(p.status === "closed" && p0.status !== "closed") p.closedAt = today();
+  S.ui.posErr = ""; S.modal = null; delete S.drafts[k];
+  await run(async () => { await store.put("candidates", p); audit("position_saved", p.title, `${p.status} · needed ${p.headcount} · applicants ${p.applicants}`); }, `${p.title} saved.`);
 }
 function mCand(){
   if(!S.modal.id && !S.modal.nid) S.modal.nid = uid("c");   // stable id while the "new candidate" form is open, so typed text survives re-renders
-  const c = S.D.candidates.find(x => x.id === S.modal.id) || {id:S.modal.nid, name:"", email:"", phone:"", position:"", dept:"", source:"LinkedIn", stage:"applied", appliedAt:today(), interviewAt:"", notes:""};
+  const c = S.D.candidates.find(x => x.id === S.modal.id) || {id:S.modal.nid, name:"", email:"", phone:"", position:"", dept:"", source:"LinkedIn", stage:"int1", appliedAt:today(), interviewAt:"", notes:"", positionId:S.ui.recPos || ""};
   const k = "cand-"+c.id, isNew = !S.D.candidates.some(x => x.id === c.id), ro = !isHR(), depts = [...new Set(E().map(e => e.dept))];
   const f = (n, l, type="text", extra="") => `<label class="f ${extra}"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k,n,c[n]||""))}" ${ro?"disabled":""}></label>`;
+  const pid = dv(k,"positionId",c.positionId||""), openP = S.D.positions.filter(p => p.status !== "closed" || p.id === c.positionId);
+  const docs = (S.drafts[k]?._docs) || (c.docs||[]).map(d => ({label:d.label, url:d.url})).concat([{label:"", url:""}]);
+  if(!S.drafts[k]) S.drafts[k] = {}; S.drafts[k]._docs = docs;
+  const docRows = docs.map((d, i) => `<div class="row" style="gap:8px;align-items:center"><input type="text" data-doc="${i}" data-f="label" value="${esc(d.label)}" placeholder="e.g. CV, KTP, Portfolio" style="flex:1;min-width:0" ${ro?"disabled":""}><input type="text" inputmode="url" autocomplete="off" data-doc="${i}" data-f="url" value="${esc(d.url)}" placeholder="https://drive.google.com/…" style="flex:2;min-width:0" ${ro?"disabled":""}>${safeUrl(d.url) ? `<a class="btn sm" href="${esc(safeUrl(d.url))}" target="_blank" rel="noopener noreferrer">Open ↗</a>` : ""}</div>`).join("");
   return `<form data-draft="${k}" data-submit="cand" data-id="${c.id}" novalidate><div class="md-h"><span class="tile c5">${ic("brief")}</span><h2>${isNew?"New candidate":esc(c.name)}</h2>${!isNew?`<span class="pill ${c.stage==="hired"?"p-hired":c.stage==="rejected"?"p-rejected":"p-info"}">${esc((STAGES.find(s=>s[0]===c.stage)||["","Not continued"])[1])}</span>`:""}<button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
-  <div class="md-b"><div class="fields">${f("name","Full name","text","full")}${f("email","Email","email")}${f("phone","Phone","tel")}${f("position","Position applied")}
-    <label class="f"><span>Department</span><input type="text" name="dept" list="dl-dept" value="${esc(dv(k,"dept",c.dept))}" ${ro?"disabled":""}><datalist id="dl-dept">${depts.map(d => `<option value="${esc(d)}">`).join("")}</datalist></label>
+  <div class="md-b"><div class="fields">${f("name","Full name","text","full")}${f("email","Email","email")}${f("phone","Phone","tel")}
+    ${openP.length ? `<label class="f"><span>Open position</span><select name="positionId" data-rerender="1" ${ro||c.stage==="hired"?"disabled":""}><option value="">— Other (type below) —</option>${openP.map(p => `<option value="${p.id}" ${pid===p.id?"selected":""}>${esc(p.title)}${p.office?` · ${esc(p.office)}`:""}</option>`).join("")}</select></label>` : ""}
+    ${pid ? "" : f("position","Position applied")}
+    <label class="f"><span>Department</span><input type="text" name="dept" list="dl-dept" value="${esc(dv(k,"dept",c.dept || S.D.positions.find(p => p.id === pid)?.dept || ""))}" ${ro?"disabled":""}><datalist id="dl-dept">${depts.map(d => `<option value="${esc(d)}">`).join("")}</datalist></label>
     <label class="f"><span>Source</span><select name="source" ${ro?"disabled":""}>${["LinkedIn","Jobstreet","Glints","Referral","Walk-in","Website","Other"].map(s => `<option ${dv(k,"source",c.source)===s?"selected":""}>${s}</option>`).join("")}</select></label>
     <label class="f"><span>Stage</span><select name="stage" ${ro||c.stage==="hired"?"disabled":""}>${STAGES.filter(s => s[0]!=="hired" || c.stage==="hired").concat([["rejected","Not continued"]]).map(([s,l]) => `<option value="${s}" ${dv(k,"stage",c.stage)===s?"selected":""}>${l}</option>`).join("")}</select></label>
-    ${f("appliedAt","Applied on","date")}${f("interviewAt","Interview date","date")}
+    ${f("appliedAt","Applied on","date")}${f("interviewAt","Next interview date","date")}
     <label class="f full"><span>Notes</span><textarea name="notes" ${ro?"disabled":""}>${esc(dv(k,"notes",c.notes))}</textarea></label></div>
+    <div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Documents (links)</h3><p class="small muted" style="margin:0">Paste links to the applicant's files (Google Drive, OneDrive…). Set the file's sharing to your company so only HR can open it.</p>${docRows}
+      ${ro ? "" : `<div><button class="btn sm" type="button" data-act="cand-doc-add" data-k="${k}">${ic("plus")}Add link</button></div>`}</div>
     ${S.ui.candErr ? `<ul class="errs"><li>${esc(S.ui.candErr)}</li></ul>` : ""}
   </div><div class="md-f">${ro ? `<button class="btn" type="button" data-act="close">Close</button>` :
     `${!isNew && c.stage === "offer" ? `<button class="btn ok" type="button" data-act="hire" data-id="${c.id}">${ic("check")}Hire & create employee</button>` : ""}<span style="flex:1"></span><button class="btn" type="button" data-act="close">Cancel</button>${c.stage!=="hired"?`<button class="btn pri" type="submit">Save</button>`:""}`}</div></form>`;
 }
 async function saveCand(id){
-  const k = "cand-"+id, c0 = S.D.candidates.find(x => x.id === id) || {id, stage:"applied", appliedAt:today()};
+  const k = "cand-"+id, c0 = S.D.candidates.find(x => x.id === id) || {id, stage:"int1", appliedAt:today(), source:"LinkedIn"};
   const c = Object.assign(clone(c0), {});
-  for(const n of ["name","email","phone","position","dept","source","stage","appliedAt","interviewAt","notes"]) c[n] = (dv(k,n,c0[n]||"")||"").toString().trim();
+  for(const n of ["name","email","phone","position","dept","source","stage","appliedAt","interviewAt","notes","positionId"]) c[n] = (dv(k,n,c0[n]||"")||"").toString().trim();
+  const P = S.D.positions.find(p => p.id === c.positionId); if(P){ c.position = P.title; if(!c.dept) c.dept = P.dept || ""; } else c.positionId = "";
+  const rows = (S.drafts[k]?._docs || c0.docs || []).map(d => ({label:String(d.label||"").trim(), url:String(d.url||"").trim()})).filter(d => d.label || d.url);
+  const bad = rows.find(d => d.url && !safeUrl(d.url)); if(bad){ S.ui.candErr = `“${bad.label || bad.url}”: links must start with https:// (or http://).`; renderModal(); return; }
+  c.docs = rows.filter(d => d.url).map(d => ({label:d.label || "Document", url:d.url}));
   if(!c.name || !c.position || !c.dept){ S.ui.candErr = "Name, position and department are required."; render(); return; }
   S.ui.candErr = ""; S.modal = null; delete S.drafts[k];
   await run(async () => { await store.put("candidates", c); audit("candidate_saved", c.name, c.stage); }, `${c.name} saved.`);
@@ -3673,7 +3740,7 @@ async function setCfg(path, value){
 
 /* ================= modal & render ================= */
 /* ---- forms: required fields (*), shake on missing, confirm before an accidental close ---- */
-const REQ = {cand:["name","position","dept"], emp:["name","position","dept","division","office","jobLevel","joinDate","exitDate"], task:["kind","title","period","supervisorId","due"],
+const REQ = {cand:["name"], pos:["title","dept"], emp:["name","position","dept","division","office","jobLevel","joinDate","exitDate"], task:["kind","title","period","supervisorId","due"],
   rem:["title","date"], ann:["title","body"], quota:["amount","reason"], contract:["type","start","end"], ctedit:["start","end"], note:["text","date"], review:["strengths","improvements"], hol:["date","name"], link:["no","name"], apply:["start","end"]};
 function decorate(root){
   if(!root) return;
@@ -3704,7 +3771,7 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
@@ -4260,6 +4327,14 @@ document.addEventListener("click", async ev => {
     case "task-new": S.drafts.task = {}; S.ui.taskErr = ""; S.modal = {kind:"task", emp:b.dataset.emp}; renderModal(); return;
     case "review-open": S.ui.rvErr = ""; S.modal = {kind:"review", task:b.dataset.task, emp:b.dataset.emp}; renderModal(); return;
     case "cand-new": S.ui.candErr = ""; S.modal = {kind:"cand", id:null}; renderModal(); return;
+    case "pos-new": S.ui.posErr = ""; S.modal = {kind:"pos", id:null}; renderModal(); return;
+    case "pos-open": S.ui.posErr = ""; S.modal = {kind:"pos", id}; renderModal(); return;
+    case "rec-pos": S.ui.recPos = v; render(); return;
+    case "cand-doc-add": { const d = S.drafts[b.dataset.k]; if(d){ d._docs = (d._docs||[]).concat([{label:"", url:""}]); renderModal(); } return; }
+    case "pos-app": { const p = S.D.positions.find(x => x.id === id); if(!p || !isHR()) return; const x = clone(p); x.applicants = (Number(x.applicants)||0) + 1;
+      await run(async () => { await store.put("candidates", x); }, `${x.title}: ${x.applicants} applicants.`); return; }
+    case "pos-del": { const p = S.D.positions.find(x => x.id === id); if(!p || !isHR() || posCands(p).length) return; S.modal = null;
+      await run(async () => { await store.del("candidates", p.id); audit("position_deleted", p.title, ""); }, `${p.title} deleted.`); return; }
     case "cand-open": S.ui.candErr = ""; S.modal = {kind:"cand", id}; renderModal(); return;
     case "hire": S.ui.empErr = ""; S.modal = {kind:"emp", cand:id}; renderModal(); return;
     case "emp-new": S.ui.empErr = ""; S.modal = {kind:"emp"}; renderModal(); return;
@@ -4418,6 +4493,7 @@ document.addEventListener("input", ev => {
   if(t.id === "dq"){ S.ui.dq = t.value; render(); return; }
   if(t.id === "aud-q"){ S.ui.audit.q = t.value; render(); return; }
   if(t.id === "restore-confirm"){ S.ui.restore.confirm = t.value.trim(); return; }
+  if(t.dataset?.doc !== undefined){ const f = t.closest("form[data-draft]"), d = f && S.drafts[f.dataset.draft]; if(d?._docs?.[t.dataset.doc]) d._docs[t.dataset.doc][t.dataset.f] = t.value; return; }
   const f = syncDraft(t); if(!f) return;
   if(f.dataset.draft === "task" && (t.name === "title" || t.name === "period")) S.drafts.task[t.name === "title" ? "_tEdited" : "_pEdited"] = true;
   if(f.dataset.draft === "apply" && t.type !== "radio") document.getElementById("summary") && (document.getElementById("summary").innerHTML = applySummary());
@@ -4433,6 +4509,7 @@ document.addEventListener("change", async ev => {
   if(t.id === "dformer"){ S.ui.dformer = t.checked; render(); return; }
   if(t.id === "doff"){ S.ui.doff = t.value; render(); return; }
   if(t.id === "att-office"){ S.ui.attOffice = t.value; render(); return; }
+  if(t.id === "rec-pos"){ S.ui.recPos = t.value; render(); return; }
   if(t.id === "att-div"){ S.ui.attDiv = t.value; render(); return; }
   if(t.dataset.photo){ if(t.files?.[0]) setPhoto(t.dataset.photo, t.files[0]); return; }
   if(t.id === "logo-file"){ if(t.files?.[0]) setLogo(t.files[0]); return; }
@@ -4510,6 +4587,7 @@ document.addEventListener("submit", async ev => {
   if(s === "task") return saveTask();
   if(s === "review") return saveReview();
   if(s === "cand") return saveCand(f.dataset.id);
+  if(s === "pos") return savePos(f.dataset.id);
   if(s === "emp") return saveEmp();
   if(s === "mfa") return mfaConfirm();
   if(s === "empdel") return deleteEmp();
