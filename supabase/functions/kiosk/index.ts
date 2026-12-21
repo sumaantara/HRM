@@ -114,7 +114,9 @@ Deno.serve(async (req) => {
         e = active.find((x) => x.id === m.empId); how = "face"; dist = Math.round((m.dist || 0) * 1000) / 1000;
       } else {
         const empNo = String(body.empNo || "").trim().toUpperCase(), pin = String(body.pin || "");
-        e = active.find((x) => String(x.empNo || "").toUpperCase() === empNo);
+        // the ID used before the switch to per-PT Employee IDs (SIB-/SSD-/BR-) keeps working
+        e = active.find((x) => String(x.empNo || "").toUpperCase() === empNo)
+          || active.find((x) => Array.isArray((x as Record<string, unknown>).formerEmpNos) && ((x as Record<string, unknown>).formerEmpNos as unknown[]).some((o) => String(o).toUpperCase() === empNo));
         if (!e || !/^\d{6}$/.test(pin)) return json(200, { ok: false, reason: "wrong_pin" });
         const rec = await get("kioskpin/" + e.id);
         if (!rec) return json(200, { ok: false, reason: "no_pin" });

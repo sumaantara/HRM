@@ -92,6 +92,8 @@ Every record is a JSON document addressed by a path `collection/id`. Main collec
 | `candidates` | `candidates/c12`, `candidates/pos…` | HR only. Candidates (stages Interview 1 → Interview 2 → Background Check → Offer → Hired, document links in `docs`) **and** open positions (`kind:"position"`, applicant count) |
 | `ivfb` | `ivfb/<user id>` | each interviewer's own approve/reject + comment per candidate; HR copies them into `candidate.feedback` (`0011_interviews.sql`) |
 | `reviews`, `appraisals` | | performance |
+
+**Companies (PT).** `config.companies` lists the PTs of ONEderland Enterprise (`id`, `code`, `name`, `logo`, `address`, `npwp`). `employee.companyId` points to one; Employee IDs are `<code>-0001` per PT and earlier IDs stay in `employee.formerEmpNos` (use `empByNo()` to look an ID up). `announcement.companies` = `[]` for everyone or a list of PT ids. Per-PT payslip letterhead/stamp/company name live in `payruns/settings.co[<id>]`.
 | `payslips`, `payruns` | `payslips/e10_2026-09` | payroll only (level 99, through the `payslip` function) |
 | `faces`, `kioskpin`, `kiosks` | | face descriptors / PIN hashes / tablets — never readable from the app |
 | `settings`-type docs | | holidays, machines, payslip layout, notifications |

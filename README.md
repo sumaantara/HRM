@@ -69,6 +69,10 @@ A tablet at each office entrance opens **`kiosk.html`** and records attendance b
 - Offline / bad Wi-Fi (no answer within 10 s): scans are queued on the tablet and sent with their time when the connection is back (max 24 h). Faces are matched when the scan arrives, so the name isn't shown while offline.
 - Full screen on iPad: Safari → Share → *Add to Home Screen* → open **ONE Absen** from the icon (pair the tablet again inside it — separate storage) and lock it with Guided Access.
 
+### Companies (PT)
+
+ONEderland Enterprise has several PTs (PT Satu Impian Bersama · SIB, PT Satu Sumber Daya · SSD, PT Biro Perjalanan Wisata Bali Rama · BR), set up in Settings → Company. Each employee belongs to one PT, Employee IDs are numbered per PT (SIB-0001 …), payslips use the PT's letterhead and stamp (Payroll → Payslip layout → Per company), and announcements go to all PTs or to chosen ones. One HR team and one payroll run cover all PTs; reports can be filtered by PT.
+
 ### Holidays, cuti bersama and attendance machines
 
 - **Public holidays:** each employee follows the Indonesian or Australian calendar (employee form → *Public holidays*). Presets live in `HOL_PRESET` (`js/app.js`); HR can add or change days in Settings.

@@ -58,6 +58,11 @@ Deno.serve(async (req) => {
   const ps = ((await get("payruns/settings"))?.data || {}) as Record<string, string | string[]>;
   const asset = async (p?: unknown) => { if (!p || typeof p !== "string" || !p.startsWith("_assets/")) return null; const { data } = await admin.storage.from("payslips").download(p); return data ? imgInfo(new Uint8Array(await data.arrayBuffer())) : null; };
   const [letterhead, stamp, signature] = await Promise.all([asset(ps.letterhead), asset(ps.stamp), asset(ps.signature)]);
+  // ONEderland Enterprise has several PTs: same layout, but the letterhead (kop), stamp (cap) and company name follow the employee's PT
+  const coSet = (((ps as unknown as Record<string, unknown>).co || {}) as Record<string, Record<string, string>>);
+  const coList = (Array.isArray(cfg.companies) ? cfg.companies : []) as Record<string, string>[];
+  const assetCache = new Map<string, ReturnType<typeof asset>>();
+  const coAsset = (p?: string) => { if (!p) return Promise.resolve(null); if (!assetCache.has(p)) assetCache.set(p, asset(p)); return assetCache.get(p)!; };
   const divisions = (Array.isArray(ps.divisions) && ps.divisions.length ? ps.divisions : (cfg.divisions as string[]) || []).map(String);
 
   const results: unknown[] = [];
@@ -71,15 +76,17 @@ Deno.serve(async (req) => {
     const income = pairs(it.income), deduction = pairs(it.deduction);
     const gross = income.reduce((s, [, v]) => s + v, 0), ded = deduction.reduce((s, [, v]) => s + v, 0);
     const payDate = /^\d{4}-\d{2}-\d{2}$/.test(String(it.payDate || "")) ? String(it.payDate) : `${period}-28`;
+    const coId = String(e.companyId || ""), co = coSet[coId] || {}, coCfg = coList.find((c) => c && c.id === coId);
+    const [coHead, coStamp] = await Promise.all([coAsset(co.letterhead), coAsset(co.stamp)]);
     const dob = String(p.birthDate || ""), m = dob.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     const data: SlipData = {
-      company: String(ps.company || "Company"), no: String(it.no || "").slice(0, 60) || `${period}/${e.empNo}`, payDate, period, place: str(ps.place || "", 40),
+      company: String(co.company || coCfg?.name || ps.company || "Company"), no: String(it.no || "").slice(0, 60) || `${period}/${e.empNo}`, payDate, period, place: str(ps.place || "", 40),
       name: String(e.name || ""), empNo: String(e.empNo || ""), position: String(e.position || ""), division: str(it.division || e.division || "", 60), divisions,
       dept: str(e.dept || "", 60), office: str(e.office || "", 60), status: str(it.status || ((p as Record<string, unknown>).contract as Record<string, string> | undefined)?.type || e.status || "", 40),
       address: String(p.address || ""), phone: String(p.phone || ""), joinDate: String(e.joinDate || ""),
       attendance: (Array.isArray(it.attendance) ? it.attendance : []).slice(0, 8).map((x) => [str((x as unknown[])?.[0], 22), str((x as unknown[])?.[1], 12)] as [string, string]).filter(([k]) => k),
       bank: it.bank && typeof it.bank === "object" ? { name: str((it.bank as Record<string, unknown>).name, 40), account: str((it.bank as Record<string, unknown>).account, 40), holder: str((it.bank as Record<string, unknown>).holder, 60) } : undefined,
-      income, deduction, signerName: String(ps.signerName || ""), signerTitle: String(ps.signerTitle || "Accounting"), letterhead, stamp, signature,
+      income, deduction, signerName: String(ps.signerName || ""), signerTitle: String(ps.signerTitle || "Accounting"), letterhead: coHead || letterhead, stamp: coStamp || stamp, signature,
     };
     if (body.action === "preview") {
       const pdf = buildSlip({ ...data, preview: true });
