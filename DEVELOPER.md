@@ -94,6 +94,8 @@ Every record is a JSON document addressed by a path `collection/id`. Main collec
 | `reviews`, `appraisals` | | performance |
 
 **Companies (PT).** `config.companies` lists the PTs of ONEderland Enterprise (`id`, `code`, `name`, `logo`, `address`, `npwp`). `employee.companyId` points to one; Employee IDs are `<code>-0001` per PT and earlier IDs stay in `employee.formerEmpNos` (use `empByNo()` to look an ID up). `announcement.companies` = `[]` for everyone or a list of PT ids. Per-PT payslip letterhead/stamp/company name live in `payruns/settings.co[<id>]`.
+
+**Working hours & shifts.** `company.schedule` = `{mode:""|"office"|"shift", start, end, grace, breakMin, workdays}`; `config.shifts` = `[{id, coId, code, name, start, end, breakMin, grace, color, archived?}]`; the roster is the `roster` collection (`roster/<coId>_<YYYY-MM>` → `days[empId][DD]` = shift id or `"off"`; read by everyone, written by HR — default rule level, no migration). `employee.workMode` overrides the PT. `computeAtt()` sends shift workers to `computeShiftAtt()`, which gives each rostered shift the scans from 4 h before its start to 6 h after its end (night shifts span midnight).
 | `payslips`, `payruns` | `payslips/e10_2026-09` | payroll only (level 99, through the `payslip` function) |
 | `faces`, `kioskpin`, `kiosks` | | face descriptors / PIN hashes / tablets — never readable from the app |
 | `settings`-type docs | | holidays, machines, payslip layout, notifications |

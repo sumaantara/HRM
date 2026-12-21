@@ -99,7 +99,7 @@ const DEFAULT_CONFIG = {
 /* ================= state ================= */
 const S = {
   mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],positions:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
-  R:{employees:[],private:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],ingest:null,sync:null},
+  R:{employees:[],private:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
   pv:{}, P:{}, prof:{}, profAsk:new Set(), errors:[], mySubs:[], uid:null, who:null, user:null, canEdit:false, canWrite:null, isOwner:false, realEmpId:null, preview:null, loadedAll:false, offline:false,
   config:clone(DEFAULT_CONFIG), me:null, view:"dashboard", prm:{}, pop:null, modal:null, drafts:{}, ui:{}, loaded:{}, q:""
 };
@@ -136,7 +136,8 @@ const hApplies = (h, e) => hCountry(h) === holCal(e) && (!h.offices?.length || !
 const CB_FROM_DEFAULT = "2026-10-28";   // deduction starts with this release, so earlier cuti bersama aren't taken twice (HR can move it in Settings → Holidays)
 // cuti bersama days taken from a person's annual leave between two dates (only workdays, after joining, from the "deduct from" date on)
 function cbDays(e, from, to){
-  if(!e) return []; const start = [from, cfg().cbFrom || CB_FROM_DEFAULT, e.joinDate || ""].sort().pop(), end = [to, e.exitDate || "9999-12-31"].sort()[0], wd = sched().workdays || [1,2,3,4,5];
+  if(!e || usesShift(e)) return [];   // shift workers work cuti bersama days by their roster
+  const start = [from, cfg().cbFrom || CB_FROM_DEFAULT, e.joinDate || ""].sort().pop(), end = [to, e.exitDate || "9999-12-31"].sort()[0], wd = schedFor(e).workdays || [1,2,3,4,5];
   return (cfg().holidays || []).filter(h => cbMode(h) === "deduct" && hApplies(h, e) && h.date >= start && h.date <= end && wd.includes(parse(h.date).getDay())).map(h => h.date).sort();
 }
 // holMap(employee) → that person's holidays · holMap("Office") → Indonesian holidays for that office · holMap() → every holiday (calendar view)
@@ -151,8 +152,11 @@ const HOL_PRESET = {
 function countDays(a, b, unit, office){
   const o = {days:0, skipped:[]}; if(!a || !b || b < a) return o;
   const hol = holMap(office); const d = parse(a), e = parse(b); let g = 0;
+  const who = office && typeof office === "object" ? office : null, shift = usesShift(who), wds = who ? (schedFor(who).workdays || [1,2,3,4,5]) : [1,2,3,4,5];
   while(d <= e && g++ < 400){ const s = iso(d), w = d.getDay();
-    if(unit === "calendar") o.days++; else if(w === 0 || w === 6) {} else if(hol[s]) o.skipped.push(`${fmtS(s)} (${hol[s]})`); else o.days++;
+    if(unit === "calendar") o.days++;
+    else if(shift){ const r = rosterOf(who, s); if(r === "off") o.skipped.push(`${fmtS(s)} (day off)`); else { o.days++; if(r === null) o.noRoster = (o.noRoster || 0) + 1; } }
+    else if(!wds.includes(w)) {} else if(hol[s]) o.skipped.push(`${fmtS(s)} (${hol[s]})`); else o.days++;
     d.setDate(d.getDate()+1); }
   return o;
 }
@@ -376,11 +380,11 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.19.0", SCHEMA = 2;
+const APP_VERSION = "4.20.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
-const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb"];
+const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
-const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb"];
+const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster"];
 const DB_RULES = [
   {path:"", read:"interact", write:"admin"},
   {path:"requests", read:"interact", write:"interact"},
@@ -399,6 +403,7 @@ const DB_RULES = [
   {path:"rd", read:"admin", write:"admin"}, {path:"rd/{self}", read:"interact", write:"interact"},
   {path:"sub", read:"admin", write:"admin"}, {path:"sub/{self}", read:"interact", write:"interact"},
   {path:"ivfb", read:"admin", write:"admin"}, {path:"ivfb/{self}", read:"interact", write:"interact"},
+  {path:"roster", read:"interact", write:"admin"},
   {path:"pv", read:"admin", write:"admin"}, {path:"pv/{self}", read:"interact", write:"admin"},
   {path:"audit", read:"admin", write:"owner"}, {path:"audit/{self}", read:"interact", write:"interact"}
 ];
@@ -864,14 +869,14 @@ function sample(){
 function navItems(){
   const n = S.me ? pendingFor(S.me).length : 0, openTasks = S.D.tasks.filter(t => t.status === "open" && t.supervisorId === S.me).length + apMine().length;
   const g = [["Overview", [["dashboard","Dashboard","grid"],["announcements","Announcements","mega",annUnread().length]]]];
-  if(isMgmt()) g.push(["People", [["directory","Employees","users"],["recruitment","Recruitment","brief"],["attendance","Attendance","fp"],["reviews","Performance","star",openTasks],["reminders","Contracts & Reminders","clock"]]]);
+  if(isMgmt()) g.push(["People", [["directory","Employees","users"],["recruitment","Recruitment","brief"],["attendance","Attendance","fp"]].concat(shiftCos().length ? [["roster","Shift Roster","cal"]] : []).concat([["reviews","Performance","star",openTasks],["reminders","Contracts & Reminders","clock"]])]);
   else if(isLead()) g.push(["My Team", [["directory","My Team","users"],["reviews","Performance Reviews","star",openTasks]]]);
   const time = []; if(isLead()) time.push(["approvals","Approvals","check",n]);
   time.push(["calendar","Team Calendar","cal"],["apply","Apply Request","plus"],["myrequests","My Requests","file"]);
   g.push(["Time Off & WFH", time]);
   if(myIv().length) g.push(["Recruitment", [["interviews","Interviews","brief",myIvPending().length]]]);
   if(isPayroll()) g.push(["Finance", [["payroll","Payroll","doc"]]]);
-  g.push(["Me", [["profile","My Profile","user"],["payslips","My Payslips","file"]]]);
+  g.push(["Me", [["profile","My Profile","user"]].concat(!isMgmt() && (usesShift(me()) || (isLead() && teamAll(S.me).some(usesShift))) ? [["roster","My Schedule","cal"]] : []).concat([["payslips","My Payslips","file"]])]);
   const adm = []; if(isMgmt()) adm.push(["settings","Settings","cog"]); if(realAdmin()) adm.push(["system","System","shield"]); if(adm.length) g.push(["Administration", adm]);
   return g;
 }
@@ -1170,7 +1175,7 @@ function vDashLead(m){
       ${team.map(e => { const cs = contractState(e.contract); return `<tr class="click" data-act="open-emp" data-id="${e.id}"><td class="wide">${who(e.id, e.position)}</td><td data-l="Status"><span class="pill ${e.status==="Probation"?"p-info":"p-active"}">${esc(e.status)}</span></td>
         <td data-l="Contract"><span class="pill p-${cs.k}">${esc(e.contract?.type||"")} · ${esc(cs.t)}</span></td><td data-l="Tenure">${tenure(e.joinDate)}</td><td data-l="Last review" class="r num">${lastScore(e.id)}</td></tr>`; }).join("")}</tbody></table></div>`
     : `<div class="empty">No direct reports yet.</div>`);
-  return dashHead(m, actions) + annWidget(2) + kpis + todayStrip(team) +
+  return dashHead(m, actions) + myShiftCard(m) + annWidget(2) + kpis + todayStrip(team) +
     `<div class="grid split">${tbl}${card("Needs attention", "alert", "c3", attentionList(attention(ids, m.id)))}</div>
      <div class="grid two">${card("Team celebrations", "users", "c6", eventsList(peopleEvents(30, team)), `<span class="tag">Next 30 days</span>`)}${card("Reminders", "clock", "c2", reminderList(remindersFor(m), 5))}</div>`;
 }
@@ -1189,7 +1194,7 @@ function vDashEmp(m){
   const time = card("Time off", "cal", "c5", `<div class="card-b kv"><div><span>Annual leave left</span><span class="num" style="font-size:1.3rem;font-weight:600">${a.avail}</span> / ${a.quota}</div><div><span>Sick leave used</span>${sick.used} day(s)</div><div><span>WFH this month</span>${wfh}${cfg().wfhMaxPerMonth?` / ${cfg().wfhMaxPerMonth}`:""} day(s)</div><div><span>Next holiday</span>${nextHol ? `${esc(nextHol.name)}, ${fmt(nextHol.date)}` : "—"}</div></div>
       ${mine.length ? `<div class="list">${mine.slice(0,3).map(r => `<button class="li res" type="button" data-act="open-req" data-id="${r.id}" style="border-top:1px solid var(--line)"><span class="grow">${esc(typeName(r))} · ${range(r.start,r.end)}</span>${statusPill(r)}</button>`).join("")}</div>` : ""}`,
     `<button class="btn link" type="button" data-act="go" data-v="apply">Request ${ic("right")}</button>`);
-  return dashHead(m, `<button class="btn" type="button" data-act="go" data-v="profile">${ic("user")}My profile</button><button class="btn pri" type="button" data-act="go" data-v="apply">${ic("plus")}New request</button>`) + annWidget(3) +
+  return dashHead(m, `<button class="btn" type="button" data-act="go" data-v="profile">${ic("user")}My profile</button><button class="btn pri" type="button" data-act="go" data-v="apply">${ic("plus")}New request</button>`) + myShiftCard(m) + annWidget(3) +
     `<div class="grid split">${emp1}${card("Coming up for me", "clock", "c2", reminderList(remindersFor(m), 5))}</div>
      <div class="grid split">${perf}${time}</div>
      ${card("Company celebrations", "users", "c6", eventsList(peopleEvents(30, activeE())), `<span class="tag">Next 30 days</span>`)}`;
@@ -2114,7 +2119,25 @@ function leaveMonth(e, ym){
   o.cb = cbDays(e, from, to).length; o.annual += o.cb;
   o.total = o.annual + o.bereavement + o.marriage + o.matpat + o.other; return o;
 }
-const isWorkday = (s, who) => { const w = parse(s).getDay(); return (sched().workdays || [1,2,3,4,5]).includes(w) && !holMap(who)[s]; };
+/* ---------- working hours per PT & shift roster ----------
+   A PT works either office hours (its own or the general ones in Settings → Attendance) or shifts: HR defines the shifts per PT
+   and fills a monthly roster (roster/<PT>_<YYYY-MM> → days[empId][DD] = shift id | "off"). Shift workers follow the roster on
+   public holidays too; an employee can be set to office hours or shifts individually (employee.workMode). */
+const coSched = co => (co && co.schedule) || {};
+const usesShift = e => !!e && typeof e === "object" && (e.workMode ? e.workMode === "shift" : coSched(coOf(e)).mode === "shift");
+const schedFor = e => { const cs = coSched(coOf(e)); return cs.mode === "office" && cs.start ? Object.assign(sched(), {start:cs.start, end:cs.end || sched().end, grace:cs.grace ?? sched().grace, breakMin:cs.breakMin ?? sched().breakMin, workdays:cs.workdays || sched().workdays}) : sched(); };
+const SHIFTS = coId => (cfg().shifts || []).filter(x => x && x.id && !x.archived && (!coId || x.coId === coId));
+const shiftById = id => (cfg().shifts || []).find(x => x.id === id) || null;
+const rosterDoc = (coId, ym) => (S.R.roster || []).find(r => r.id === `${coId}_${ym}`);
+/* undefined = not a shift worker · null = no roster for that day yet · "off" · the shift */
+function rosterOf(e, s){ if(!usesShift(e)) return undefined; const v = rosterDoc(e.companyId, s.slice(0,7))?.days?.[e.id]?.[s.slice(8,10)]; return v === "off" ? "off" : v ? shiftById(v) : null; }
+const shiftSpan = sh => { const a = toMin(sh.start), b = toMin(sh.end); return [a, b <= a ? b + 1440 : b]; };
+const shiftLabel = sh => sh ? `${sh.code} · ${sh.start}–${sh.end}` : "";
+const SH_COLORS = ["#2f6fed","#f08c00","#7048e8","#0ca678","#e64980","#1098ad","#5c7cfa","#a61e4d"];
+const shiftChip = sh => sh ? `<span class="shc" style="--c:${esc(sh.color || "#2f6fed")}" title="${esc(sh.name)} ${esc(sh.start)}–${esc(sh.end)}">${esc(sh.code)}</span>` : "";
+const isWorkday = (s, who) => { const w = parse(s).getDay();
+  if(usesShift(who)){ const r = rosterOf(who, s); return r === "off" ? false : true; }   // no roster yet → counted as a working day
+  const sc = who && typeof who === "object" ? schedFor(who) : sched(); return (sc.workdays || [1,2,3,4,5]).includes(w) && !holMap(who)[s]; };
 const attDoc = (eid, ym) => S.D.attendance.find(a => a.empId === eid && a.month === ym);
 const monthsWithData = () => [...new Set(S.D.attendance.map(a => a.month))].sort();
 function coverage(ym){ let last = ""; for(const a of S.D.attendance) if(a.month === ym) for(const d of Object.keys(a.days||{})) if(d > last) last = d; return last; }
@@ -2127,7 +2150,8 @@ function officeCoverage(office, ym){
 }
 const otMinDefault = () => { const v = ((S.R.payruns || []).find(x => x.id === "settings") || {}).otMin; return v === "" || v == null ? 30 : Number(v) || 0; };
 function computeAtt(e, ym, otMinDay){
-  const sc = sched(), st = toMin(sc.start), en = toMin(sc.end), grace = Number(sc.grace)||0, doc = attDoc(e.id, ym), otFloor = otMinDay != null ? Number(otMinDay) || 0 : otMinDefault();
+  if(usesShift(e)) return computeShiftAtt(e, ym, otMinDay);
+  const sc = schedFor(e), st = toMin(sc.start), en = toMin(sc.end), grace = Number(sc.grace)||0, doc = attDoc(e.id, ym), otFloor = otMinDay != null ? Number(otMinDay) || 0 : otMinDefault();
   const r = {hasData:!!doc, expected:0, present:0, late:0, lateMin:0, early:0, missingOut:0, absent:0, leave:0, wfh:0, extra:0, mins:0, brk:0, workDays:0, inSum:0, inN:0, ot:0, otDays:0, untaken:0, untakenDays:0, days:[]};
   r.lv = leaveMonth(e, ym); const brkStd = Number(sc.breakMin ?? 60) || 0;
   const oc = officeCoverage(e.office, ym); if(!oc) return r;
@@ -2166,9 +2190,61 @@ function computeAtt(e, ym, otMinDay){
   r.avgWork = r.workDays ? r.mins / r.workDays : 0; r.avgBrk = r.workDays ? r.brk / r.workDays : 0;
   return r;
 }
+/* scans of one calendar day in minutes (fingerprint "mp" + tablet "kp"; files with only in/out give those two) */
+function dayPunches(rec){ if(!rec || rec.wfh) return []; const raw = (rec.mp || []).concat(rec.kp || []).map(Number).filter(x => !isNaN(x));
+  return raw.length ? [...new Set(raw)].sort((a,b) => a-b) : [toMin(rec.in), toMin(rec.out)].filter(x => x != null); }
+const dayRec = (e, s) => attDoc(e.id, s.slice(0,7))?.days?.[s] || null;
+/* shift workers: each rostered shift takes the scans from 4 h before its start to 6 h after its end — across midnight for night
+   shifts (a 22:55 check-in and a 07:05 check-out the next morning are one shift, counted on the day the shift starts) */
+function computeShiftAtt(e, ym, otMinDay){
+  const doc = attDoc(e.id, ym), otFloor = otMinDay != null ? Number(otMinDay) || 0 : otMinDefault();
+  const r = {hasData:!!doc, shift:true, expected:0, present:0, late:0, lateMin:0, early:0, missingOut:0, absent:0, leave:0, wfh:0, extra:0, mins:0, brk:0, workDays:0, inSum:0, inN:0, ot:0, otDays:0, untaken:0, untakenDays:0, noRoster:0, days:[]};
+  r.lv = leaveMonth(e, ym);
+  const oc = officeCoverage(e.office, ym); if(!oc) return r;
+  const from = oc.from, to = [oc.to, e.exitDate || "9999"].sort()[0], claimed = new Set(), out = new Map();
+  const dates = []; for(let s = from; s <= to && s.slice(0,7) === ym; s = addDays(s, 1)) if(!e.joinDate || s >= e.joinDate) dates.push(s);
+  // pass 1: rostered shifts claim their scans
+  for(const s of dates){ const ro = rosterOf(e, s); if(!ro || ro === "off") continue;
+    const [S0, E0] = shiftSpan(ro), lo = S0 - 240, hi = E0 + 360, got = [];
+    for(const off of [-1, 0, 1]){ const day = addDays(s, off); for(const t of dayPunches(dayRec(e, day))){ const T = t + off * 1440, k = day + "|" + t; if(T >= lo && T <= hi && !claimed.has(k)){ claimed.add(k); got.push(T); } } }
+    out.set(s, {ro, got, S0, E0}); }
+  for(const s of dates){
+    const ro = rosterOf(e, s), rec = dayRec(e, s), lv = S.D.requests.find(q => q.empId === e.id && q.status === "approved" && q.start <= s && q.end >= s);
+    let status = "", d = null, inM = null, outM = null, work = null, brk = null;
+    if(ro && ro !== "off"){
+      const o = out.get(s); r.expected++;
+      if(rec?.wfh){ status = "wfh"; r.wfh++; work = Number(rec.work) || 0; r.mins += work; if(work) r.workDays++; }
+      else if(o.got.length){ d = dayCalc(o.got); const t = [...o.got].sort((a,b) => a-b); inM = t[0]; outM = d.n > 1 ? t[t.length - 1] : null;
+        // a file with only in/out and a recorded break (structured sheets): use its numbers for a day shift
+        const one = !rec?.mp && !rec?.kp && rec && o.got.length <= 2 && o.E0 <= 1440; work = one && rec.work != null ? Number(rec.work) : d.work; brk = one && rec.brk != null ? Number(rec.brk) : d.brk;
+        status = inM > o.S0 + (Number(ro.grace) || 0) ? "late" : "present"; r.present++; if(status === "late"){ r.late++; r.lateMin += inM - o.S0; }
+        if(outM != null && outM < o.E0) r.early++; if(d.miss || outM == null) r.missingOut++;
+        r.mins += work; r.brk += brk || 0; if(work) r.workDays++; r.inSum += inM % 1440; r.inN++;
+        { const ot = outM != null && !d.miss ? Math.max(0, outM - o.E0) : 0; if(ot && ot >= otFloor){ r.ot += ot; r.otDays++; } }
+        const bs = Number(ro.breakMin ?? 60) || 0; if(bs && !d.miss && work > 0 && (d.n >= 4 || (one && rec.brk != null))){ const short = Math.max(0, bs - (brk || 0)); if(short){ r.untaken += short; r.untakenDays++; } } }
+      else if(lv && lv.kind === "leave"){ status = "leave"; r.leave++; }
+      else if(lv && lv.kind === "wfh"){ status = "wfh"; r.wfh++; }
+      else if(doc){ status = "absent"; r.absent++; }
+      else { r.expected--; continue; }
+    } else {
+      const free = dayPunches(rec).filter(t => !claimed.has(s + "|" + t));
+      if(rec?.wfh){ status = "wfh"; r.extra++; work = Number(rec.work) || 0; r.mins += work; }
+      else if(free.length){ d = dayCalc(free); inM = free[0]; outM = d.n > 1 ? free[free.length - 1] : null; work = d.work; brk = d.brk; r.mins += work; r.brk += brk; if(work) r.workDays++; if(d.miss) r.missingOut++;
+        if(ro === "off"){ status = "extra"; r.extra++; if(work && work >= otFloor){ r.ot += work; r.otDays++; } } else { status = "noroster"; r.noRoster++; } }
+      else if(ro === null && lv && lv.kind === "leave"){ status = "leave"; r.leave++; }
+      else continue;
+    }
+    r.days.push({date:s, shift:ro && ro !== "off" ? ro : null, off:ro === "off", locs:(rec?.locs || []).filter(x => x && x !== e.office), kiosk:!!(rec?.kp?.length), kh:rec?.kh || null, src:rec?.src || "",
+      in:inM != null ? hhmm(inM) : "", out:outM != null ? hhmm(outM) + (outM >= 1440 ? " +1" : "") : "", work, brk, n:d?.n || 0, miss:!!(d && (d.miss || outM == null)), note:rec?.note || "", status, type:lv ? typeName(lv) : ""});
+  }
+  const base = r.expected - r.leave;
+  r.rate = base > 0 ? (r.present + r.wfh) / base * 100 : null; r.avgIn = r.inN ? hhmm(r.inSum / r.inN) : "—";
+  r.avgWork = r.workDays ? r.mins / r.workDays : 0; r.avgBrk = r.workDays ? r.brk / r.workDays : 0;
+  return r;
+}
 const dur = m => m == null || isNaN(m) ? "—" : `${Math.floor(m/60)}h ${pad(Math.round(m % 60))}m`;
 const attPill = s => ({present:`<span class="pill p-approved">On time</span>`, late:`<span class="pill p-pending">Late</span>`, absent:`<span class="pill p-rejected">Absent</span>`,
-  leave:`<span class="pill p-info">Leave</span>`, wfh:`<span class="pill p-neutral">WFH</span>`, extra:`<span class="pill p-neutral">Weekend</span>`})[s] || "";
+  leave:`<span class="pill p-info">Leave</span>`, wfh:`<span class="pill p-neutral">WFH</span>`, extra:`<span class="pill p-neutral">Day off · worked</span>`, noroster:`<span class="pill p-pending" title="No shift in the roster for this day">No roster</span>`})[s] || "";
 const monthLabel = ym => { const [y,m] = ym.split("-").map(Number); return `${MONL[m-1]} ${y}`; };
 const shiftMonth = (ym, n) => { const [y,m] = ym.split("-").map(Number); return iso(new Date(y, m-1+n, 1)).slice(0,7); };
 function attMonth(){ if(!S.ui.attMonth){ const ms = monthsWithData(); S.ui.attMonth = ms[ms.length-1] || today().slice(0,7); } return S.ui.attMonth; }
@@ -2724,13 +2800,13 @@ function attCSV(){
   return lines.map(l => l.map(csvCell).join(",")).join("\n");
 }
 function pAttendance(e){
-  const ym = attMonth(), r = computeAtt(e, ym), sc = sched();
-  return `<div class="row" style="justify-content:space-between">${monthNav(ym, "att-month")}<span class="small muted">Working hours ${esc(sc.start)}–${esc(sc.end)} · ${Number(sc.grace)||0} min grace</span></div>
+  const ym = attMonth(), r = computeAtt(e, ym), sc = schedFor(e);
+  return `<div class="row" style="justify-content:space-between">${monthNav(ym, "att-month")}<span class="small muted">${r.shift ? `Shift roster · ${SHIFTS(e.companyId).map(x => esc(shiftLabel(x))).join(" · ") || "no shifts defined yet"}${r.noRoster ? ` · <b>${r.noRoster} day(s) worked without a roster entry</b>` : ""}` : `Working hours ${esc(sc.start)}–${esc(sc.end)} · ${Number(sc.grace)||0} min grace`}</span></div>
   ${!r.hasData ? `<section class="card"><div class="empty"><b>No attendance data for ${monthLabel(ym)}</b>HRD uploads attendance from the attendance machine export.</div></section>` : `
-  <div class="grid kpis">${kpi("Attendance rate", r.rate == null ? "—" : r.rate.toFixed(0)+"%", `${r.present + r.wfh} of ${r.expected - r.leave} workdays`)}${kpi("Average check-in", r.avgIn, `start ${esc(sc.start)}`)}
+  <div class="grid kpis">${kpi("Attendance rate", r.rate == null ? "—" : r.rate.toFixed(0)+"%", `${r.present + r.wfh} of ${r.expected - r.leave} workdays`)}${r.shift ? kpi("Overtime", (r.ot / 60).toFixed(1) + " h", `${r.otDays} day(s) · after shift end or on days off`) : kpi("Average check-in", r.avgIn, `start ${esc(sc.start)}`)}
     ${kpi("Late", r.late, `${r.lateMin} min total`, r.late ? "warn" : "")}${kpi("Absent", r.absent, "unexcused", r.absent ? "warn" : "")}${kpi("Leave · WFH", `${r.leave} · ${r.wfh}`, "approved")}${kpi("Hours worked", (r.mins/60).toFixed(1), r.workDays ? `avg ${dur(r.avgWork)} per day` : "breaks excluded")}${kpi("Break time", dur(r.brk), r.workDays ? `avg ${dur(r.avgBrk)} per day` : "")}</div>
-  <section class="card"><div class="card-h"><h2>Daily log</h2></div><div class="tw"><table class="t rt"><thead><tr><th>Date</th><th>Check in</th><th>Check out</th><th class="r">Break</th><th class="r">Worked</th><th>Status</th></tr></thead><tbody>
-    ${r.days.map(d => `<tr><td class="wide"><b style="font-weight:600">${DOWL[parse(d.date).getDay()].slice(0,3)}, ${fmt(d.date)}</b>${d.kiosk ? ` <span class="tag" title="${esc((d.kh || []).map(x => `${x.t} ${x.how}`).join(", "))}">Tablet</span>${isMgmt() && S.mode === "db" ? ` <button class="btn link small" type="button" data-act="kphotos" data-v="${esc(e.id)}|${d.date}" title="Proof photos">📷</button>` : ""}` : ""}${d.note ? `<br><span class="small muted">${esc(d.note)}</span>` : ""}</td><td data-l="In" class="num">${esc(d.in||"—")}</td><td data-l="Out" class="num">${d.out ? esc(d.out) : d.in ? `<span class="down">missing</span>` : "—"}</td>
+  <section class="card"><div class="card-h"><h2>Daily log</h2></div><div class="tw"><table class="t rt"><thead><tr><th>Date</th>${r.shift ? "<th>Shift</th>" : ""}<th>Check in</th><th>Check out</th><th class="r">Break</th><th class="r">Worked</th><th>Status</th></tr></thead><tbody>
+    ${r.days.map(d => `<tr><td class="wide"><b style="font-weight:600">${DOWL[parse(d.date).getDay()].slice(0,3)}, ${fmt(d.date)}</b>${d.kiosk ? ` <span class="tag" title="${esc((d.kh || []).map(x => `${x.t} ${x.how}`).join(", "))}">Tablet</span>${isMgmt() && S.mode === "db" ? ` <button class="btn link small" type="button" data-act="kphotos" data-v="${esc(e.id)}|${d.date}" title="Proof photos">📷</button>` : ""}` : ""}${d.note ? `<br><span class="small muted">${esc(d.note)}</span>` : ""}</td>${r.shift ? `<td data-l="Shift">${d.shift ? shiftChip(d.shift) + ` <span class="small muted">${esc(d.shift.start)}–${esc(d.shift.end)}</span>` : d.off ? `<span class="small muted">OFF</span>` : `<span class="small muted">—</span>`}</td>` : ""}<td data-l="In" class="num">${esc(d.in||"—")}</td><td data-l="Out" class="num">${d.out ? esc(d.out) : d.in ? `<span class="down">missing</span>` : "—"}</td>
       <td data-l="Break" class="r num">${d.brk ? dur(d.brk) : d.work != null ? "—" : ""}</td><td data-l="Worked" class="r num">${d.work ? dur(d.work) : "—"}${d.miss && d.n ? ` <span class="small down" title="Odd number of scans (${d.n}) — a scan is missing">!</span>` : ""}</td>
       <td data-l="Status">${attPill(d.status)}${d.type && d.status === "leave" ? ` <span class="small muted">${esc(d.type)}</span>` : ""}${d.locs?.length ? ` <span class="pill p-info" title="Scanned at another office">${ic("pin")}${d.locs.map(esc).join(" + ")}</span>` : ""}</td></tr>`).join("")}</tbody></table></div></section>`}`;
 }
@@ -3709,6 +3785,7 @@ function mEmp(){
     <label class="f"><span>Employee ID</span><input type="text" name="empNo" value="${esc(dv(k,"empNo",base.empNo||""))}" ${isNew && !coV ? `placeholder="Choose the PT first"` : ""}>${isNew ? `<small>Filled in automatically for the chosen PT.</small>` : (e0.formerEmpNos||[]).length ? `<small>Earlier ID: ${esc(e0.formerEmpNos.join(", "))}</small>` : ""}</label>${f("email","Work email","email")}${f("phone","Phone","tel")}${f("attName","Name on attendance machine")}
     <label class="f"><span>Gender</span><select name="gender"><option value="">—</option><option value="F" ${dv(k,"gender",base.gender)==="F"?"selected":""}>Female</option><option value="M" ${dv(k,"gender",base.gender)==="M"?"selected":""}>Male</option></select></label>
     ${f("position","Position")}${orgSelect(k,"dept","Department","departments",base.dept)}${orgSelect(k,"division","Division","divisions",base.division)}${orgSelect(k,"office","Office","offices",base.office)}
+    <label class="f"><span>Working hours</span><select name="workMode"><option value="" ${!dv(k,"workMode",base.workMode||"")?"selected":""}>Follow the PT${coById(coV) ? ` (${coSched(coById(coV)).mode === "shift" ? "shifts" : "office hours"})` : ""}</option><option value="office" ${dv(k,"workMode",base.workMode||"")==="office"?"selected":""}>Office hours</option><option value="shift" ${dv(k,"workMode",base.workMode||"")==="shift"?"selected":""}>Shifts (roster)</option></select></label>
     <label class="f"><span>Public holidays</span><select name="holCal">${Object.entries(HCAL).map(([c, l]) => `<option value="${c}" ${(dv(k,"holCal",base.holCal||"ID")) === c ? "selected" : ""}>${l} (${c})</option>`).join("")}</select><small>Which country's public holidays count as days off for this person.</small></label>
     <label class="f"><span>Direct supervisor</span><select name="supervisorId"><option value="">None</option>${E().filter(x => x.id !== e0?.id).map(x => `<option value="${x.id}" ${dv(k,"supervisorId",base.supervisorId||"")===x.id?"selected":""}>${esc(x.name)} — ${esc(x.position)}</option>`).join("")}</select></label>
     <label class="f"><span>Job level</span><select name="jobLevel"><option value="">Select job level</option>${[...new Set(JOBS().map(j => j.name).concat(base.jobLevel ? [base.jobLevel] : []))].map(j => `<option ${dv(k,"jobLevel",base.jobLevel||"")===j?"selected":""}>${esc(j)}</option>`).join("")}</select><small>Job levels and their access are managed in Settings → Organization.</small></label>
@@ -3774,6 +3851,116 @@ async function renumGo(){
       {heading:`Your new Employee ID: ${m.to}`, intro:`Each company in ONEderland Enterprise now has its own Employee IDs. Your ID at ${m.co.name} is ${m.to} (before: ${m.from || "—"}). Use the new ID when you record attendance with your PIN on the tablet.`, rows:[["New Employee ID", m.to], ["Earlier ID", m.from || "—"], ["Company", m.co.name]], cta:{label:"Open my profile", go:"profile"}});
   }, `${moves.length} Employee IDs updated.`);
 }
+/* ---------- Shift Roster page: HR plans, everyone sees their own (leads: their team) ---------- */
+const shiftCos = () => COS().filter(co => coSched(co).mode === "shift" || E().some(e => e.companyId === co.id && e.workMode === "shift"));
+function rsState(){
+  const cos = shiftCos(), m = me(), mine = cos.find(c => c.id === m?.companyId);
+  const coId = cos.some(c => c.id === S.ui.rsCo) ? S.ui.rsCo : (mine || cos[0])?.id, ym = S.ui.rsYm || today().slice(0, 7);
+  const last = addDays(iso(new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 1)), -1), dds = []; for(let d = `${ym}-01`; d <= last; d = addDays(d, 1)) dds.push(d);
+  let people = E().filter(e => e.companyId === coId && usesShift(e) && e.status !== "Resigned" && (!e.joinDate || e.joinDate <= last) && (!S.ui.rsOff || e.office === S.ui.rsOff));
+  if(!isHR()){ const team = new Set([m?.id].concat(isLead() ? teamAll(m.id).map(x => x.id) : [])); people = people.filter(e => team.has(e.id)); }
+  people.sort((a,b) => (a.dept||"").localeCompare(b.dept||"") || a.name.localeCompare(b.name));
+  const key = `${coId}_${ym}`, doc = rosterDoc(coId, ym), ed = (S.ui.rsEdit || {})[key] || {};
+  const val = (eid, d) => { const dd = d.slice(8,10), x = ed[eid]?.[dd]; return x !== undefined ? x : (doc?.days?.[eid]?.[dd] || ""); };
+  return {cos, coId, ym, dds, people, key, doc, ed, val, changes:Object.values(ed).reduce((n, o) => n + Object.keys(o).length, 0)};
+}
+const rsCell = v => v === "off" ? `<span class="shc off">OFF</span>` : v ? shiftChip(shiftById(v)) || `<span class="shc">?</span>` : "";
+function vRoster(){
+  const st = rsState(), edit = isHR(); if(!st.coId) return `<div class="page-h"><div><h1>Shift Roster</h1></div></div><section class="card"><div class="empty"><b>No PT works in shifts yet</b>${isHR() ? "Set a PT to “Shifts (roster)” in Settings → Attendance → Working hours per company, and add its shifts." : ""}</div></section>`;
+  const co = coById(st.coId), shifts = SHIFTS(st.coId), paint = S.ui.rsPaint ?? (shifts[0]?.id || "off"), hol = holMap(st.people[0] || null);
+  const offices = [...new Set(E().filter(e => e.companyId === st.coId && usesShift(e)).map(e => e.office).filter(Boolean))];
+  const head = `<div class="page-h"><div><h1>${edit ? "Shift Roster" : "My Schedule"}</h1><p>${edit ? `Plan who works which shift each day. Pick a shift below, then click or drag over the cells. Late arrival, overtime and leave days are counted from this roster; public holidays are normal working days unless the roster says OFF.` : `Your shifts${isLead() ? " and your team's" : ""} as planned by HR.`}</p></div>
+    ${edit ? `<div class="row"><button class="btn" type="button" data-act="rs-export">${ic("download")}Excel</button><label class="btn">${ic("upload")}Import<input type="file" accept=".xlsx,.xls,.csv" id="rs-import" hidden></label></div>` : ""}</div>`;
+  const bar = `<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">${st.cos.length > 1 && edit ? `<select id="rs-co" style="width:auto">${st.cos.map(c => `<option value="${c.id}" ${c.id===st.coId?"selected":""}>${esc(c.code)} · ${esc(c.name)}</option>`).join("")}</select>` : `<span class="tag">${esc(co.name)}</span>`}
+    ${monthNav(st.ym, "rs-month")}${offices.length > 1 ? `<select id="rs-off" style="width:auto"><option value="">All offices</option>${offices.map(o => `<option ${S.ui.rsOff===o?"selected":""}>${esc(o)}</option>`).join("")}</select>` : ""}
+    <span class="small muted">${shifts.map(x => `${shiftChip(x)} ${esc(x.start)}–${esc(x.end)}`).join(" &nbsp; ")}</span></div>`;
+  const tools = edit ? `<div class="row rs-pal" style="gap:8px;flex-wrap:wrap;align-items:center"><span class="small muted">Paint:</span>
+      ${shifts.map(x => `<button type="button" class="btn sm ${paint===x.id?"pri":""}" data-act="rs-paint" data-v="${x.id}">${shiftChip(x)} ${esc(x.name)}</button>`).join("")}
+      <button type="button" class="btn sm ${paint==="off"?"pri":""}" data-act="rs-paint" data-v="off"><span class="shc off">OFF</span> Day off</button><button type="button" class="btn sm ${paint===""?"pri":""}" data-act="rs-paint" data-v="">Clear</button>
+      <span style="flex:1"></span><button class="btn sm" type="button" data-act="rs-week">Repeat week 1</button><button class="btn sm" type="button" data-act="rs-copy">Copy last month</button></div>
+    <div class="note ${st.changes ? "warn" : ""}">${ic(st.changes ? "alert" : "check")}<div style="flex:1">${st.changes ? `<b>${st.changes} change${st.changes === 1 ? "" : "s"} not saved yet</b>` : st.doc?.updatedAt ? `Saved · ${fmt(st.doc.updatedAt.slice(0,10))} by ${esc(nm(st.doc.updatedBy))}` : "Not planned yet"}</div><button class="btn sm" type="button" data-act="rs-discard" ${st.changes ? "" : "disabled"}>Discard</button><button class="btn sm pri" type="button" data-act="rs-save" ${st.changes ? "" : "disabled"}>Save roster</button></div>
+    ${!shifts.length ? `<div class="note warn">${ic("alert")}<div>No shifts defined for ${esc(co.code)} yet — add them in Settings → Attendance → Working hours per company.</div></div>` : ""}` : "";
+  const dow = d => DOWL[parse(d).getDay()].slice(0, 2);
+  const grid = st.people.length ? `<div class="tw rs-wrap"><table class="t rs"><thead><tr><th class="rs-n">Employee</th>${st.dds.map(d => `<th class="${hol[d] ? "rs-hol" : ""} ${[0,6].includes(parse(d).getDay()) ? "rs-we" : ""}" title="${esc(hol[d] || "")}">${Number(d.slice(8))}<span>${dow(d)}</span></th>`).join("")}<th class="r">Shifts</th></tr></thead><tbody>
+      ${st.people.map(e => `<tr><td class="rs-n"><b>${esc(e.name)}</b><span class="small muted">${esc(e.empNo)}${e.dept ? " · " + esc(e.dept) : ""}</span></td>${st.dds.map(d => `<td class="rsc ${edit ? "ed" : ""} ${d === today() ? "rs-today" : ""}" ${edit ? `data-rsc="${e.id}|${d.slice(8,10)}"` : ""}>${rsCell(st.val(e.id, d))}</td>`).join("")}
+        <td class="r num">${st.dds.filter(d => { const v = st.val(e.id, d); return v && v !== "off"; }).length}</td></tr>`).join("")}
+      <tr class="rs-sum"><td class="rs-n small muted">On duty</td>${st.dds.map(d => `<td class="small">${shifts.map(x => { const n = st.people.filter(e => st.val(e.id, d) === x.id).length; return n ? `<div style="color:${esc(x.color)}">${esc(x.code)}${n}</div>` : ""; }).join("")}</td>`).join("")}<td></td></tr>
+    </tbody></table></div>` : `<div class="empty">${edit ? `Nobody in ${esc(co.name)} works in shifts yet.` : "You're not on a shift roster."}</div>`;
+  return head + `<section class="card"><div class="card-b stack">${bar}${tools}</div>${grid}</section>`;
+}
+function rsSet(key, eid, dd, v){ S.ui.rsEdit = S.ui.rsEdit || {}; const ed = S.ui.rsEdit[key] = S.ui.rsEdit[key] || {}; (ed[eid] = ed[eid] || {})[dd] = v; }
+async function rsSave(){
+  const st = rsState(); if(!isHR() || !st.changes) return;
+  const doc = clone(st.doc || {id:st.key, coId:st.coId, month:st.ym, days:{}}); doc.days = doc.days || {};
+  for(const [eid, o] of Object.entries(st.ed)) for(const [dd, v] of Object.entries(o)){ doc.days[eid] = doc.days[eid] || {}; if(v) doc.days[eid][dd] = v; else delete doc.days[eid][dd]; }
+  doc.updatedAt = new Date().toISOString(); doc.updatedBy = S.me;
+  await run(async () => { await store.put("roster", doc); delete S.ui.rsEdit[st.key]; audit("roster_saved", `${coById(st.coId)?.code} ${st.ym}`, `${st.changes} change(s)`); }, "Roster saved.");
+}
+async function rsExport(){
+  const st = rsState(); let X; try { X = await loadXLSX(); } catch(e){ toast("The spreadsheet tool couldn't load."); return; }
+  const code = v => v === "off" ? "OFF" : v ? shiftById(v)?.code || "" : "";
+  const rows = [["Employee ID","Name"].concat(st.dds.map(d => d))].concat(st.people.map(e => [e.empNo, e.name].concat(st.dds.map(d => code(st.val(e.id, d))))));
+  const wb = X.utils.book_new(), ws = X.utils.aoa_to_sheet(rows); ws["!cols"] = [{wch:12},{wch:26}].concat(st.dds.map(() => ({wch:6}))); X.utils.book_append_sheet(wb, ws, "Roster");
+  const help = X.utils.aoa_to_sheet([["Shift codes for " + coById(st.coId)?.name]].concat(SHIFTS(st.coId).map(x => [x.code, x.name, `${x.start}–${x.end}`])).concat([["OFF","Day off",""],[""],["Leave a cell empty for no plan. Keep the header row and the Employee ID column."]]));
+  X.utils.book_append_sheet(wb, help, "Codes");
+  await download(`Roster_${coById(st.coId)?.code}_${st.ym}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"}));
+}
+async function rsImport(file){
+  const st = rsState(); let X; try { X = await loadXLSX(); } catch(e){ toast("The spreadsheet tool couldn't load."); return; }
+  try { const wb = X.read(await file.arrayBuffer(), {type:"array", cellDates:false, raw:false}), rows = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:false, defval:""});
+    const h = rows.findIndex(r => r.some(c => /employee\s*id/i.test(String(c)))); if(h < 0){ toast("No “Employee ID” column found — use the Excel export as template."); return; }
+    const head = rows[h].map(c => String(c).trim()), byCode = Object.fromEntries(SHIFTS(st.coId).map(x => [x.code.toUpperCase(), x.id])); byCode.OFF = "off";
+    const colDate = head.map(c => { const m = c.match(/^(\d{4})-(\d{2})-(\d{2})$/) || c.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/); if(!m) return null; const d = m[1].length === 4 ? `${m[1]}-${m[2]}-${m[3]}` : `${m[3]}-${pad(m[2])}-${pad(m[1])}`; return d.slice(0,7) === st.ym ? d : null; });
+    let n = 0, bad = 0, who = 0;
+    for(const r of rows.slice(h + 1)){ const e = empByNo(r[head.findIndex(c => /employee\s*id/i.test(c))]); if(!e || e.companyId !== st.coId){ if(String(r[0]||"").trim()) who++; continue; }
+      colDate.forEach((d, j) => { if(!d) return; const c = String(r[j] || "").trim().toUpperCase(); if(!c){ return; } const v = byCode[c]; if(!v){ bad++; return; } rsSet(st.key, e.id, d.slice(8,10), v); n++; }); }
+    render(); toast(`${n} cells read${bad ? ` · ${bad} unknown codes skipped` : ""}${who ? ` · ${who} rows not in ${coById(st.coId)?.code}` : ""}. Check and press Save roster.`);
+  } catch(e){ toast("This file couldn't be read."); }
+}
+/* dashboard: the next 7 days for a shift worker */
+function myShiftCard(m){
+  if(!usesShift(m)) return ""; const t = today(), days = Array.from({length:7}, (_, i) => addDays(t, i));
+  return card("My shifts", "cal", "c3", `<div class="card-b row" style="gap:8px;flex-wrap:wrap">${days.map(d => { const r = rosterOf(m, d);
+    return `<div class="rs-day ${d === t ? "today" : ""}"><span class="small muted">${DOWL[parse(d).getDay()].slice(0,3)} ${Number(d.slice(8))}</span>${r === "off" ? `<b class="muted">OFF</b>` : r ? `${shiftChip(r)}<span class="small">${esc(r.start)}–${esc(r.end)}</span>` : `<span class="small muted">—</span>`}</div>`; }).join("")}</div>`,
+    `<button class="btn link" type="button" data-act="go" data-v="roster">Schedule ${ic("right")}</button>`);
+}
+function hoursSettings(ro){
+  const cos = COS(); if(!cos.length) return "";
+  return `<div class="card-h" style="border-top:1px solid var(--line)"><span class="tile c3">${ic("clock")}</span><h2>Working hours per company (PT)</h2></div>
+    <div class="card-b stack"><p class="muted" style="margin:0">Each PT works <b>office hours</b> (the general hours above, or its own) or <b>shifts</b>. For shifts, HR defines the shifts here and plans who works when in <b>Attendance → Shift Roster</b>; late arrival, early leave and overtime are then counted from each person's shift, night shifts that end the next morning count as one shift, and public holidays are normal working days when the roster says so. Single employees can be set differently on their profile (Working hours).</p>
+    ${cos.map((co, i) => { const cs = coSched(co), mode = cs.mode === "shift" ? "shift" : cs.mode === "office" ? "office" : "", list = SHIFTS(co.id);
+      return `<div class="card" style="box-shadow:none"><div class="card-b stack" style="gap:12px"><div class="row" style="gap:12px;align-items:center"><b style="flex:1">${esc(co.name)} <span class="muted" style="font-weight:400">· ${esc(co.code)}</span></b>
+          <label class="f" style="margin:0;min-width:260px"><span>Working hours</span><select data-cfg="companies.${i}.schedule.mode" ${ro?"disabled":""}><option value="" ${!mode?"selected":""}>Office hours — general (${esc(sched().start)}–${esc(sched().end)})</option><option value="office" ${mode==="office"?"selected":""}>Office hours — own for this PT</option><option value="shift" ${mode==="shift"?"selected":""}>Shifts (roster)</option></select></label></div>
+        ${mode === "office" ? `<div class="fields"><label class="f"><span>Work starts</span><input type="time" data-cfg="companies.${i}.schedule.start" value="${esc(cs.start || sched().start)}" ${ro?"disabled":""}></label>
+            <label class="f"><span>Work ends</span><input type="time" data-cfg="companies.${i}.schedule.end" value="${esc(cs.end || sched().end)}" ${ro?"disabled":""}></label>
+            <label class="f"><span>Grace (minutes)</span><input type="number" min="0" max="120" data-cfg="companies.${i}.schedule.grace" value="${Number(cs.grace ?? sched().grace)||0}" ${ro?"disabled":""}></label>
+            <label class="f"><span>Standard break (minutes)</span><input type="number" min="0" max="240" data-cfg="companies.${i}.schedule.breakMin" value="${Number(cs.breakMin ?? sched().breakMin ?? 60)}" ${ro?"disabled":""}></label></div>
+          <div class="row">${[1,2,3,4,5,6,0].map(w => `<label class="chk"><input type="checkbox" data-cowd="${i}" data-w="${w}" ${(cs.workdays || sched().workdays || []).includes(w)?"checked":""} ${ro?"disabled":""}><span>${DOWL[w].slice(0,3)}</span></label>`).join("")}</div>` : ""}
+        ${mode === "shift" ? `<div class="tw"><table class="t"><thead><tr><th>Code</th><th>Shift</th><th>Hours</th><th class="r">Break</th><th class="r">Grace</th><th></th></tr></thead><tbody>
+            ${list.map(x => `<tr><td>${shiftChip(x)}</td><td>${esc(x.name)}</td><td class="nw">${esc(x.start)}–${esc(x.end)}${toMin(x.end) <= toMin(x.start) ? ` <span class="small muted">(ends next day)</span>` : ""}</td><td class="r num">${Number(x.breakMin ?? 60)} min</td><td class="r num">${Number(x.grace)||0} min</td><td class="r">${ro ? "" : `<button class="btn link" type="button" data-act="shift-edit" data-id="${x.id}">Edit</button>`}</td></tr>`).join("") || `<tr><td colspan="6"><div class="empty">No shifts yet — add the shifts this PT uses (e.g. Pagi, Siang, Malam).</div></td></tr>`}</tbody></table></div>
+          ${ro ? "" : `<div><button class="btn sm" type="button" data-act="shift-new" data-v="${co.id}">${ic("plus")}Add shift</button></div>`}` : ""}</div></div>`; }).join("")}</div>`;
+}
+function mShift(){
+  const x = shiftById(S.modal.id) || {id:S.modal.nid || (S.modal.nid = uid("sh")), coId:S.modal.co, code:"", name:"", start:"07:00", end:"15:00", breakMin:60, grace:10, color:SH_COLORS[SHIFTS(S.modal.co).length % SH_COLORS.length]};
+  const k = "shift-" + x.id, isNew = !shiftById(x.id), f = (n, l, type, more = "") => `<label class="f"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k, n, x[n] ?? ""))}" ${more}></label>`;
+  const used = (S.R.roster || []).some(r => Object.values(r.days || {}).some(d => Object.values(d).includes(x.id)));
+  return `<form data-draft="${k}" data-submit="shift" data-id="${x.id}" novalidate><div class="md-h"><span class="tile c3">${ic("clock")}</span><h2>${isNew ? "New shift" : esc(x.name)} <span class="muted" style="font-weight:400">· ${esc(coById(x.coId)?.code || "")}</span></h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b"><div class="fields">${f("code","Code (on the roster)","text",'maxlength="3" placeholder="P"')}${f("name","Name","text",'placeholder="Pagi"')}
+    ${f("start","Starts","time")}${f("end","Ends","time")}${f("breakMin","Break (minutes)","number",'min="0" max="240"')}${f("grace","Grace before late (minutes)","number",'min="0" max="120"')}
+    <label class="f"><span>Colour</span><select name="color">${SH_COLORS.map(c => `<option value="${c}" ${dv(k,"color",x.color)===c?"selected":""} style="color:${c}">● ${c}</option>`).join("")}</select></label></div>
+    <p class="small muted">A shift that ends earlier than it starts (e.g. 23:00–07:00) ends the next morning; its scans are counted on the day it starts.</p>
+    ${S.ui.shiftErr ? `<ul class="errs"><li>${esc(S.ui.shiftErr)}</li></ul>` : ""}</div>
+  <div class="md-f">${isNew ? "" : `<button class="btn" type="button" data-act="shift-del" data-id="${x.id}">${ic("trash")}${used ? "Archive" : "Delete"}</button>`}<span style="flex:1"></span><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save</button></div></form>`;
+}
+async function saveShift(id){
+  const k = "shift-" + id, x0 = shiftById(id) || {id, coId:S.modal.co}, x = Object.assign({}, x0);
+  for(const n of ["code","name","start","end","color"]) x[n] = String(dv(k, n, x0[n] ?? (n === "start" ? "07:00" : n === "end" ? "15:00" : n === "color" ? SH_COLORS[SHIFTS(x.coId).length % SH_COLORS.length] : "")) || "").trim();
+  x.code = x.code.toUpperCase().slice(0, 3); x.breakMin = Math.max(0, Math.min(240, Number(dv(k,"breakMin",x0.breakMin ?? 60)) || 0)); x.grace = Math.max(0, Math.min(120, Number(dv(k,"grace",x0.grace ?? 10)) || 0));
+  if(!x.code || !x.name || !/^\d\d:\d\d$/.test(x.start) || !/^\d\d:\d\d$/.test(x.end)){ S.ui.shiftErr = "Code, name, start and end are required."; renderModal(); return; }
+  if(x.code === "OFF" || SHIFTS(x.coId).some(o => o.id !== x.id && o.code === x.code)){ S.ui.shiftErr = `The code ${x.code} is already used in this PT.`; renderModal(); return; }
+  const list = (cfg().shifts || []).filter(o => o.id !== x.id).concat([x]); S.ui.shiftErr = ""; S.modal = null; delete S.drafts[k];
+  await setCfg("shifts", list);
+}
 function orgSelect(k, name, label, list, cur){
   const opts = [...new Set((cfg()[list]||[]).concat(cur ? [cur] : []))], v = dv(k, name, cur || "");
   return `<label class="f"><span>${label}</span><select name="${name}"><option value="">Select ${label.toLowerCase()}</option>${opts.map(o => `<option ${v===o?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
@@ -3833,7 +4020,7 @@ async function saveEmp(){
   const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", dept:fromCand?.dept||"", gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Probation", companyId:"", empNo:""};
   if(!e0) base.empNo = nextEmpNo(dv(k,"companyId",""));
   const e = e0 ? clone(e0) : {id:uid("e"), contracts:[], notes:[]};
-  for(const n of ["companyId","name","empNo","email","phone","gender","position","dept","supervisorId","role","joinDate","birthDate","status","exitDate","exitReason","office","division","jobLevel","attName","address","holCal"]) e[n] = (dv(k,n,base[n]||"")||"").toString().trim();
+  for(const n of ["workMode","companyId","name","empNo","email","phone","gender","position","dept","supervisorId","role","joinDate","birthDate","status","exitDate","exitReason","office","division","jobLevel","attName","address","holCal"]) e[n] = (dv(k,n,base[n]||"")||"").toString().trim();
   if(!HCAL[e.holCal]) e.holCal = "ID";
   if(isHR()) e.payroll = !!dv(k,"payroll",!!base.payroll);
   e.role = roleFor(e.jobLevel, isAdmin() ? !!dv(k,"hrAdmin",base.role==="hrd") : base.role === "hrd");
@@ -4078,7 +4265,7 @@ function vSettings(){
         <label class="f"><span>Grace period (minutes)</span><input type="number" min="0" max="120" data-cfg="schedule.grace" value="${Number(sc.grace)||0}" ${ro?"disabled":""}><small>Check-ins within this many minutes after start aren't counted as late.</small></label>
         <label class="f"><span>Standard break (minutes)</span><input type="number" min="0" max="240" data-cfg="schedule.breakMin" value="${Number(sc.breakMin ?? 60)}" ${ro?"disabled":""}><small>Breaks shorter than this are reported as untaken break. 0 turns it off.</small></label></div>
       <fieldset style="border:0;padding:0;margin:0"><legend style="font-size:.8rem;font-weight:600;color:var(--ink2);margin-bottom:8px">Working days</legend><div class="row">${[1,2,3,4,5,6,0].map(w => `<label class="chk"><input type="checkbox" data-wd="${w}" ${(sc.workdays||[]).includes(w)?"checked":""} ${ro?"disabled":""}><span>${DOWL[w]}</span></label>`).join("")}</div></fieldset></div>`;
-    body += machineSettings(ro) + kioskSettings(ro);
+    body += hoursSettings(ro) + machineSettings(ro) + kioskSettings(ro);
   } else if(tab === "notif"){
     const groups = [...new Set(Object.values(NOTIFY).map(d => d[5]))], noMail = activeE().filter(e => !e.system && (!e.email || /@example\.com$/i.test(e.email)));
     body = `<div class="card-b stack"><p class="muted">Every event below always appears in the person's notification bell. Tick <b>Email</b> to also send it to their work email — sent by the HRM's mail server, only to employees in the directory, with a button that opens the right page.</p>
@@ -4103,7 +4290,7 @@ function vSettings(){
     ${ro && isHR() ? `<div class="card-b" style="padding-bottom:0"><div class="note">${ic("info")}<div>This section is managed by the Admin. You can view it but not change it.</div></div></div>` : ""}${body}</section>`;
 }
 /* Who may change which settings: Admin owns system structure; HRD owns HR policy. */
-const ADMIN_CFG = /^(company|companies|jobLevels|offices|divisions|departments|flows|hrdApprover|hrdBackup|email|system|timezone|schemaVersion|signingSince)(\.|$)|^leaveTypes\.[^.]+\.(name|track|unit|paid|doc|gender|active)$/;
+const ADMIN_CFG = /^companies\.\d+\.(name|code|logo|address|npwp)$|^companies$|^(company|jobLevels|offices|divisions|departments|flows|hrdApprover|hrdBackup|email|system|timezone|schemaVersion|signingSince)(\.|$)|^leaveTypes\.[^.]+\.(name|track|unit|paid|doc|gender|active)$/;
 const canCfg = path => isAdmin() || (isHR() && !ADMIN_CFG.test(path));
 async function setCfg(path, value){
   if(!canCfg(path)){ toast(ADMIN_CFG.test(path) ? "Only Admin can change this setting." : "Only HRD can change this setting."); render(); return; }
@@ -4144,7 +4331,7 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
@@ -4305,7 +4492,7 @@ function integrity(){
     if(!ids.has(r.empId)) items.push({sev:2, text:`${r.no}: requester no longer exists`, req:r.id});
     if(r.status === "pending"){ const a = emp(r.steps[r.current]?.approverId); if(!a || a.status === "Resigned") items.push({sev:3, text:`${r.no} is stuck: the current approver ${a ? a.name + " has left" : "no longer exists"}`, req:r.id, fix:"reassign"}); }
     r.steps.forEach((s, i) => { const v = verifyStep(r, i); if(v === "missing" || v === "mismatch") items.push({sev:3, text:`${r.no}: step ${i+1} (${nm(s.approverId)}) has no matching signed decision — it may have been edited outside the approval screen`, req:r.id}); });
-    if(r.status !== "cancelled"){ const e = emp(r.empId), c = countDays(r.start, r.end, unitOf(r), e); if(e && c.days !== r.days) items.push({sev:1, text:`${r.no}: saved as ${r.days} day(s) but the dates give ${c.days}`, req:r.id}); }
+    if(r.status !== "cancelled"){ const e = emp(r.empId), c = countDays(r.start, r.end, unitOf(r), e); if(e && !usesShift(e) && c.days !== r.days) items.push({sev:1, text:`${r.no}: saved as ${r.days} day(s) but the dates give ${c.days}`, req:r.id}); }
   }
   for(const e of activeE()){
     let p = e.supervisorId, hop = 0; while(p && hop++ < 60){ if(p === e.id){ items.push({sev:2, text:`${e.name}: supervisor chain loops back to themselves`, emp:e.id}); break; } p = emp(p)?.supervisorId; }
@@ -4630,7 +4817,7 @@ function render(){
   else {
     if(S.mode !== "db" && !emp(S.me)) pickMe();
     if(S.view === "system" && !realAdmin()) S.view = "dashboard";
-    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, payroll:vPayroll, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
+    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, roster:vRoster, payroll:vPayroll, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
     if(["recruitment","reminders","settings","attendance"].includes(S.view) && !isMgmt()) S.view = "dashboard";
     if(S.view === "directory" && !isLead()) S.view = "dashboard";
     html = (views[S.view] || vDashboard)();
@@ -4810,6 +4997,18 @@ document.addEventListener("click", async ev => {
     case "co-logo-del": await setCfg(`companies.${Number(v)}.logo`, ""); return;
     case "renum-open": S.modal = {kind:"renum"}; renderModal(); return;
     case "renum-go": return renumGo();
+    case "rs-paint": S.ui.rsPaint = v; render(); return;
+    case "rs-month": S.ui.rsYm = shiftMonth(rsState().ym, Number(v)); render(); return;
+    case "rs-save": return rsSave();
+    case "rs-discard": { const st = rsState(); delete (S.ui.rsEdit || {})[st.key]; render(); return; }
+    case "rs-export": return rsExport();
+    case "rs-week": { const st = rsState(); for(const e of st.people) st.dds.forEach((d, i) => { if(i < 7) return; const v = st.val(e.id, st.dds[i % 7]); if(v) rsSet(st.key, e.id, d.slice(8,10), v); }); render(); toast("Week 1 repeated — check and Save roster."); return; }
+    case "rs-copy": { const st = rsState(); let n = 0; for(const e of st.people) for(const d of st.dds){ const src = addDays(d, -28), v = rosterDoc(st.coId, src.slice(0,7))?.days?.[e.id]?.[src.slice(8,10)]; if(v){ rsSet(st.key, e.id, d.slice(8,10), v); n++; } }
+      render(); toast(n ? `${n} days copied from 4 weeks earlier — check and Save roster.` : "Nothing to copy from last month."); return; }
+    case "shift-new": S.ui.shiftErr = ""; S.modal = {kind:"shift", co:v}; renderModal(); return;
+    case "shift-edit": S.ui.shiftErr = ""; S.modal = {kind:"shift", id}; renderModal(); return;
+    case "shift-del": { const x = shiftById(id); if(!x) return; const used = (S.R.roster || []).some(r => Object.values(r.days || {}).some(d => Object.values(d).includes(id)));
+      S.modal = null; await setCfg("shifts", (cfg().shifts || []).map(o => o.id === id ? Object.assign({}, o, {archived:true}) : o).filter(o => used || o.id !== id)); return; }
     case "att-month": S.ui.attMonth = shiftMonth(attMonth(), Number(v)); render(); return;
     case "att-upload": S.ui.attUp = true; S.ui.attParse = null; render(); return;
     case "att-upclose": S.ui.attUp = false; S.ui.attParse = null; render(); return;
@@ -4899,6 +5098,9 @@ document.addEventListener("change", async ev => {
   if(t.id === "dformer"){ S.ui.dformer = t.checked; render(); return; }
   if(t.id === "doff"){ S.ui.doff = t.value; render(); return; }
   if(t.id === "dco"){ S.ui.dco = t.value; render(); return; }
+  if(t.id === "rs-co"){ S.ui.rsCo = t.value; render(); return; }
+  if(t.id === "rs-off"){ S.ui.rsOff = t.value; render(); return; }
+  if(t.id === "rs-import"){ const f = t.files?.[0]; t.value = ""; if(f && isHR()) await rsImport(f); return; }
   if(t.dataset?.coLogo !== undefined){ const f = t.files?.[0]; if(f) try { await setCfg(`companies.${Number(t.dataset.coLogo)}.logo`, await uploadImage(f, {logo:true})); } catch(err){ toast("This image couldn't be read. Try another file."); } return; }
   if(t.id === "att-office"){ S.ui.attOffice = t.value; render(); return; }
   if(t.id === "att-co"){ S.ui.attCo = t.value; render(); return; }
@@ -4941,6 +5143,8 @@ document.addEventListener("change", async ev => {
     return updateJobs(JOBS().map(j => j.name === old ? Object.assign({}, j, {name:nv}) : j), e => e.jobLevel === old ? Object.assign(clone(e), {jobLevel:nv}) : null, `Renamed to “${nv}”.`); }
   if(t.dataset.jobacc !== undefined){ const name = t.dataset.jobacc, list = JOBS().map(j => j.name === name ? Object.assign({}, j, {access:t.value}) : j); S.config = Object.assign(clone(cfg()), {jobLevels:list});
     return updateJobs(list, e => { if(e.jobLevel !== name || e.role === "hrd") return null; const r = roleFor(name, false); return r !== e.role ? Object.assign(clone(e), {role:r}) : null; }, `Access for ${name} updated.`); }
+  if(t.dataset.cowd !== undefined){ const i = Number(t.dataset.cowd), w = Number(t.dataset.w), cur = coSched(COS()[i]).workdays || sched().workdays || [];
+    await setCfg(`companies.${i}.schedule.workdays`, t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.dataset.wd){ const w = Number(t.dataset.wd), cur = sched().workdays || []; await setCfg("schedule.workdays", t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.classList.contains("flow-add") && t.value){ await setCfg("flows."+t.dataset.k, (cfg().flows[t.dataset.k]||[]).concat([t.value])); return; }
   if(t.dataset.machf){ const [id, f] = t.dataset.machf.split("|"); if(!["fmt","office"].includes(f)) return; return setCfg("machines", MACHINES().map(m => m.id === id ? Object.assign({}, m, {[f]:t.value}) : m)); }
@@ -4971,6 +5175,14 @@ document.addEventListener("change", async ev => {
   if((dk.startsWith("ct-") || dk.startsWith("emp-")) && t.name === "grant"){ renderModal(); return; }
   if(dk.startsWith("qa-")){ if(t.name === "type") delete S.drafts[dk].amount; renderModal(); return; }
 });
+/* shift roster: click or drag over cells to paint the chosen shift */
+function rsPaintCell(td){ if(!td || !isHR()) return; const [eid, dd] = td.dataset.rsc.split("|"), st = rsState(), v = S.ui.rsPaint ?? (SHIFTS(st.coId)[0]?.id || "off");
+  rsSet(st.key, eid, dd, v); td.innerHTML = rsCell(v); td.classList.add("chg"); }
+const rsEnd = () => { if(S.ui.rsDrag){ S.ui.rsDrag = false; setTimeout(render, 0); } };   // re-render after the click has finished
+document.addEventListener("pointerdown", ev => { const td = ev.target.closest?.("[data-rsc]"); if(!td){ if(S.ui.rsDrag) rsEnd(); return; } ev.preventDefault(); S.ui.rsDrag = true; rsPaintCell(td); });
+document.addEventListener("pointerover", ev => { if(!S.ui.rsDrag) return; const td = ev.target.closest?.("[data-rsc]"); if(td) rsPaintCell(td); });
+for(const t of ["pointerup","pointercancel","mouseup"]) document.addEventListener(t, rsEnd);
+window.addEventListener("blur", rsEnd);
 /* recruitment pipeline: drag a candidate card onto another stage (column, stage tab or the "not continued" strip) */
 document.addEventListener("dragstart", ev => { const c = ev.target.closest?.("[data-drag]"); if(!c) return; S.ui.dragCand = c.dataset.drag; ev.dataTransfer.effectAllowed = "move"; try { ev.dataTransfer.setData("text/plain", c.dataset.drag); } catch(e){} c.classList.add("dragging"); document.body.classList.add("dnd"); });
 document.addEventListener("dragend", ev => { ev.target.closest?.("[data-drag]")?.classList.remove("dragging"); document.body.classList.remove("dnd"); document.querySelectorAll(".over").forEach(x => x.classList.remove("over")); });
@@ -4997,6 +5209,7 @@ document.addEventListener("submit", async ev => {
   if(s === "pinset") return savePin();
   if(s === "contract") return saveContract();
   if(s === "ctedit") return saveContractEdit();
+  if(s === "shift") return saveShift(f.dataset.id);
   if(s === "quota") return saveQuota();
   if(s === "ann") return saveAnn();
   if((s === "job" || s === "org") && !isAdmin()) return;
