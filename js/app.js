@@ -260,16 +260,17 @@ async function reassignHrdSteps(){
 }
 /* approval flows per requester group (Settings → Approval Flows):
    staff — config.flows (default: direct supervisor → HRD)
+   gm    — General Managers (job level with GM access): config.flowsGM (default: HRD only)
    lead  — supervisors & managers (job level with Supervisor / Manager access): config.flowsLead (default: HRD → General Manager)
    nosup — anyone without an active direct supervisor, e.g. a division that has no supervisor yet: config.flowsNoSup (default: HRD → GM) */
-const FLOW_GROUPS = [["staff","Staff","flows","Employees with a direct supervisor."],["lead","Supervisor & Manager","flowsLead","Requests of people whose job level has Supervisor or Manager access."],["nosup","No supervisor (backup)","flowsNoSup","Used when the requester has no active direct supervisor — e.g. a division without a supervisor yet."]];
+const FLOW_GROUPS = [["staff","Staff","flows","Employees with a direct supervisor."],["lead","Supervisor & Manager","flowsLead","Requests of people whose job level has Supervisor or Manager access."],["gm","General Manager","flowsGM","Requests of people whose job level has General Manager access."],["nosup","No supervisor (backup)","flowsNoSup","Used when the requester has no active direct supervisor — e.g. a division without a supervisor yet."]];
 const flowTypes = () => ["wfh"].concat(Object.keys(LT()));
 const flowsOf = g => { const key = (FLOW_GROUPS.find(x => x[0] === g) || FLOW_GROUPS[0])[2], f = cfg()[key];
-  return g === "staff" ? (f || {}) : Object.fromEntries(flowTypes().map(t => [t, f?.[t] || ["hrd","gm"]])); };
+  return g === "staff" ? (f || {}) : Object.fromEntries(flowTypes().map(t => [t, f?.[t] || (g === "gm" ? ["hrd"] : ["hrd","gm"])])); };
 const isLeadEmp = e => ["supervisor","manager"].includes(jobAccess(jobOf(e))) || (!jobAccess(jobOf(e)) && e?.role === "supervisor");
-const flowGroup = e => { if(isLeadEmp(e)) return "lead"; const s = emp(e?.supervisorId); return !s || s.status === "Resigned" || s.id === e.id ? "nosup" : "staff"; };
+const flowGroup = e => { if(jobAccess(jobOf(e)) === "gm" || (!jobAccess(jobOf(e)) && e?.role === "gm")) return "gm"; if(isLeadEmp(e)) return "lead"; const s = emp(e?.supervisorId); return !s || s.status === "Resigned" || s.id === e.id ? "nosup" : "staff"; };
 function buildSteps(e, flowKey){
-  const g = flowGroup(e), flow = flowsOf(g)[flowKey] || (g === "staff" ? ["supervisor","hrd"] : ["hrd","gm"]), steps = [], seen = new Set([e.id]);
+  const g = flowGroup(e), flow = flowsOf(g)[flowKey] || (g === "staff" ? ["supervisor","hrd"] : g === "gm" ? ["hrd"] : ["hrd","gm"]), steps = [], seen = new Set([e.id]);
   for(const r of flow){ const a = resolveApprover(r, e); if(a && !seen.has(a.id)){ seen.add(a.id); steps.push({role:r, label:apLabel(r), approverId:a.id, status:"waiting", note:"", at:null}); } }
   if(!steps.length){ const a = [hrdApprover(e), gmApprover(e)].find(x => x && x.id !== e.id); if(a) steps.push({role:a.role, label:APPROVERS[a.role], approverId:a.id, status:"waiting", note:"", at:null}); }
   return steps;
@@ -408,7 +409,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.28.0", SCHEMA = 2;
+const APP_VERSION = "4.28.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -4714,7 +4715,7 @@ function vSettings(){
     ${ro && isHR() ? `<div class="card-b" style="padding-bottom:0"><div class="note">${ic("info")}<div>This section is managed by the Admin. You can view it but not change it.</div></div></div>` : ""}${body}</section>`;
 }
 /* Who may change which settings: Admin owns system structure; HRD owns HR policy. */
-const ADMIN_CFG = /^companies\.\d+\.(name|code|logo|address|npwp)$|^companies$|^(company|jobLevels|offices|divisions|departments|flows|flowsLead|flowsNoSup|hrdApprover|gmApprover|hrdBackup|email|system|timezone|schemaVersion|signingSince)(\.|$)|^leaveTypes\.[^.]+\.(name|track|unit|paid|doc|gender|active)$/;
+const ADMIN_CFG = /^companies\.\d+\.(name|code|logo|address|npwp)$|^companies$|^(company|jobLevels|offices|divisions|departments|flows|flowsLead|flowsGM|flowsNoSup|hrdApprover|gmApprover|hrdBackup|email|system|timezone|schemaVersion|signingSince)(\.|$)|^leaveTypes\.[^.]+\.(name|track|unit|paid|doc|gender|active)$/;
 const canCfg = path => isAdmin() || (isHR() && !ADMIN_CFG.test(path));
 async function setCfg(path, value){
   if(!canCfg(path)){ toast(ADMIN_CFG.test(path) ? "Only Admin can change this setting." : "Only HRD can change this setting."); render(); return; }
