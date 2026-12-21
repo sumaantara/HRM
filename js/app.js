@@ -383,7 +383,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.24.0", SCHEMA = 2;
+const APP_VERSION = "4.24.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1548,6 +1548,13 @@ const PD = [["Personal", "user", [["maritalStatus","Marital status","sel:marital
   ["Last education", "brief", [["eduLevel","Level","sel:edu"],["eduInstitution","Institution"],["eduMajor","Major"],["eduGpa","GPA"]]]];
 const PD_KEYS = PD.flatMap(g => g[2].map(f => f[0]));
 const PD_FILES = [["ktp","KTP"],["passport","Passport"]];
+/* personal data columns of the employee import template (optional; the scans are uploaded on the profile) */
+const PD_TPL = [["maritalStatus","Marital Status","Single, Married, Divorced or Widowed"],["birthPlace","Place of Birth",""],["motherName","Mother's Name",""],
+  ["bloodType","Blood Type","A, B, AB or O"],["religion","Religion",PD_OPT.religion.join(", ")],["personalEmail","Personal Email",""],
+  ["registeredAddress","Registered Address (KTP)","Address as written on the KTP"],["currentAddress","Current Address","Where they live now"],
+  ["ktpNo","KTP No.","16 digits — format the column as Text so Excel keeps all digits"],["passportNo","Passport No.",""],
+  ["emName","Emergency Contact Name",""],["emPhone","Emergency Contact No.",""],["emRelation","Emergency Contact Relation","e.g. Spouse, Parent, Sibling"],
+  ["eduLevel","Education Level",PD_OPT.edu.join(", ")],["eduInstitution","Education Institution",""],["eduMajor","Education Major",""],["eduGpa","Education GPA","0–4, e.g. 3.45"]];
 /* the old single address field becomes the registered address until it is filled in */
 const pdVal = (e, x, k) => k === "registeredAddress" ? (x?.registeredAddress ?? (e.address || "")) : (x?.[k] || "");
 function pPersonal(e){
@@ -3401,14 +3408,14 @@ const TPL = [
   ["q:annual","Annual Leave Balance",0,"Days available now (optional)"],["q:sick","Sick Leave Balance",0,"Days available now (optional)"],
   ["attName","Attendance Machine Name",0,"Name exactly as it appears on the fingerprint machine, e.g. Siti. If it differs per machine, separate with commas."],
   ["company","Company (PT)",0,"Company code: SIB, SSD or BR (see Settings → Company)"]
-];
+].concat(PD_TPL.map(([k, l, h]) => ["pd:" + k, l, 0, h]));
 const hkey = s => String(s ?? "").toLowerCase().replace(/\*/g,"").replace(/[^a-z0-9]/g,"");
 const canon = (list, v) => list.find(x => x.toLowerCase() === String(v).trim().toLowerCase());
 const dmyStr = s => s ? `${s.slice(8,10)}/${s.slice(5,7)}/${s.slice(0,4)}` : "";
 function tplRow(e){
   return [e.empNo, e.name, e.nickname||"", e.email||"", e.phone||"", e.gender||"", dmyStr(e.birthDate), e.position, divOf(e), e.office||"", jobOf(e),
     e.supervisorId ? emp(e.supervisorId)?.empNo || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), e.status, e.contract?.type || "",
-    dmyStr(e.contract?.start), dmyStr(e.contract?.end), LT().annual?.track ? balance(e.id,"annual").avail : "", LT().sick?.track ? balance(e.id,"sick").avail : "", e.attName || "", coCode(e)];
+    dmyStr(e.contract?.start), dmyStr(e.contract?.end), LT().annual?.track ? balance(e.id,"annual").avail : "", LT().sick?.track ? balance(e.id,"sick").avail : "", e.attName || "", coCode(e)].concat(PD_TPL.map(([k]) => pdVal(e, personalOf(e.id), k)));
 }
 async function downloadEmpTemplate(withData){
   let X; try { X = await loadXLSX(); } catch(e){ toast("The spreadsheet tool couldn't load. Check your connection."); return; }
@@ -3420,7 +3427,7 @@ async function downloadEmpTemplate(withData){
   const ws = X.utils.aoa_to_sheet([head].concat(rows));
   ws["!cols"] = TPL.map(c => ({wch: Math.max(14, c[1].length + 4)}));
   ws["!freeze"] = {xSplit:2, ySplit:1};
-  const lists = [["Divisions", cfg().divisions||[]],["Offices", cfg().offices||[]],["Job Levels", JOBS().map(j => j.name)],["Gender",["F","M"]],["Status",["Probation","Active","Resigned"]],["Contract Type",["Probation","PKWT","PKWTT"]],["HRD Admin",["Yes","No"]]];
+  const lists = [["Marital Status", PD_OPT.marital],["Blood Type", PD_OPT.blood],["Religion", PD_OPT.religion],["Education Level", PD_OPT.edu],["Divisions", cfg().divisions||[]],["Offices", cfg().offices||[]],["Job Levels", JOBS().map(j => j.name)],["Gender",["F","M"]],["Status",["Probation","Active","Resigned"]],["Contract Type",["Probation","PKWT","PKWTT"]],["HRD Admin",["Yes","No"]]];
   const n = Math.max(...lists.map(l => l[1].length));
   const ws2 = X.utils.aoa_to_sheet([lists.map(l => l[0])].concat(Array.from({length:n}, (_,i) => lists.map(l => l[1][i] || ""))));
   ws2["!cols"] = lists.map(() => ({wch:24}));
@@ -3428,6 +3435,7 @@ async function downloadEmpTemplate(withData){
     ["• Keep the header row as it is. One employee per row; delete the example rows."],["• Dates: DD/MM/YYYY or real Excel dates."],
     ["• Division, Office and Job Level must match the 'Allowed values' sheet (HRD can add new values in Settings → Organization, or tick 'Add new values' when importing)."],
     ["• An Employee ID that already exists updates that employee; only filled cells are changed."],
+    ["• The personal data columns (Marital Status … Education GPA) are optional and can be filled in later. Only HRD and the employee see them in the HRM — keep this file private. KTP / passport scans are uploaded on the profile (Personal Data)."],
     ["• New employees get leave quota from Settings → Leave Types. Fill the balance columns to set a specific number of days instead."]]));
   ws3["!cols"] = [{wch:26},{wch:10},{wch:70}];
   const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "Employees"); X.utils.book_append_sheet(wb, ws2, "Allowed values"); X.utils.book_append_sheet(wb, ws3, "Guide");
@@ -3471,6 +3479,13 @@ function validateImport(){
     if(o.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(o.email)) o.warnings.push("Email looks invalid");
     if(o.supervisorNo && !fileNos.has(o.supervisorNo.toUpperCase()) && !empByNo(o.supervisorNo)) o.warnings.push(`Supervisor ${o.supervisorNo} not found — left empty`);
     if(o.supervisorNo && o.supervisorNo.toUpperCase() === key) o.errors.push("Employee can't be their own supervisor");
+    o.pd = {}; for(const [k, l] of PD_TPL){ let v = str("pd:" + k); if(!v) continue;
+      const t = PD.flatMap(x => x[2]).find(f => f[0] === k)?.[2] || "";
+      if(t.startsWith("sel:")){ const c = canon(PD_OPT[t.slice(4)], v); if(!c){ o.warnings.push(`${l} “${v}” not recognised — ignored`); continue; } v = c; }
+      if(k === "ktpNo"){ v = v.replace(/\s/g, ""); if(!/^\d{16}$/.test(v)){ o.warnings.push(`KTP No. “${v}” isn't 16 digits — ignored`); continue; } }
+      if(k === "eduGpa"){ v = v.replace(",", "."); if(!/^\d(\.\d{1,2})?$/.test(v) || Number(v) > 4){ o.warnings.push(`GPA “${v}” ignored`); continue; } }
+      if(k === "personalEmail" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){ o.warnings.push("Personal email looks invalid — ignored"); continue; }
+      o.pd[k] = v; }
     o.q = {}; for(const t of ["annual","sick"]){ const v = String(g(r,"q:"+t) ?? "").trim(); if(v === "") continue; const n = Number(v.replace(",", ".")); if(isNaN(n) || n < 0) o.warnings.push(`${LT()[t]?.name} balance “${v}” ignored`); else o.q[t] = n; }
     if(!o.existing){
       o.ctype = o.ctype || "Probation"; o.cstart = o.cstart || o.joinDate;
@@ -3540,7 +3555,9 @@ async function runImport(){
       docs.push(e);
     }
   }
-  const ok = await run(async () => { if(cfgChanged) await store.config(c); for(const d of docs) await store.put("employees", d); audit("employees_imported", I.file, `${rows.filter(r => r.action === "new").length} new, ${rows.filter(r => r.action === "update").length} updated`); },
+  const pds = rows.filter(r => Object.keys(r.pd || {}).length).map(r => { const id = r.action === "new" ? ids.get(r.empNo.toUpperCase()) : r.existing.id;
+    return Object.assign({id, empId:id}, personalOf(id) || {}, r.pd, {updatedAt:new Date().toISOString(), updatedBy:S.me}); });
+  const ok = await run(async () => { if(cfgChanged) await store.config(c); for(const d of docs) await store.put("employees", d); for(const d of pds) await store.put("personal", d); audit("employees_imported", I.file, `${rows.filter(r => r.action === "new").length} new, ${rows.filter(r => r.action === "update").length} updated`); },
     `Imported ${rows.filter(r => r.action === "new").length} new and updated ${rows.filter(r => r.action === "update").length} employee(s).`);
   if(ok){ S.ui.empImp = null; S.ui.empImpOpen = false; render();
     if(autoInvite()) inviteMany(docs.filter(d => !d.invitedAt).map(d => d.id)); }
