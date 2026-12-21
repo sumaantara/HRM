@@ -409,7 +409,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.28.2", SCHEMA = 2;
+const APP_VERSION = "4.28.3", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3686,7 +3686,7 @@ function renderBrand(){
 /* ---------- employee import ---------- */
 const TPL = [
   ["empNo","Employee ID",1,"Unique ID, e.g. ONE-0040. Existing IDs update that employee."],["name","Full Name",1,""],["nickname","Nickname",0,"What colleagues call them"],["email","Work Email",0,""],["phone","Phone",0,""],
-  ["gender","Gender",0,"F or M"],["birthDate","Date of Birth",0,"DD/MM/YYYY"],["position","Position",1,"Job title, e.g. Front Office Staff"],
+  ["gender","Gender",0,"F or M"],["birthDate","Date of Birth",1,"DD/MM/YYYY — required for new employees (password of the payslip PDF)"],["position","Position",1,"Job title, e.g. Front Office Staff"],
   ["division","Division",1,"From the Divisions list"],["office","Office",1,"From the Offices list"],["jobLevel","Job Level",1,"From the Job Levels list"],
   ["supervisorNo","Supervisor Employee ID",0,"Employee ID of the direct supervisor"],["hrAdmin","HRD Admin",0,"Yes or No"],["joinDate","Join Date",1,"DD/MM/YYYY"],
   ["status","Status",0,"Probation, Active or Resigned"],["ctype","Contract Type",0,"Probation, PKWT or PKWTT"],
@@ -4439,6 +4439,9 @@ async function saveEmp(){
   if(e.status !== "Resigned"){ e.exitDate = ""; e.exitReason = ""; } else if(!e.exitDate){ S.ui.empErr = "Add the last working day for a resigned employee."; render(); return; }
   e.supervisorId = e.supervisorId || null;
   if(!e.name || !e.position || !e.joinDate || !e.office || !e.division){ S.ui.empErr = "Name, position, division, office and join date are required."; render(); return; }
+  /* the date of birth is the password of the payslip PDF, so every employee needs one */
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(e.birthDate)){ S.ui.empErr = "Add the date of birth — it's the password of the payslip PDF."; render(); return; }
+  if(e.birthDate > addDays(today(), -365 * 15) || e.birthDate < "1930-01-01"){ S.ui.empErr = "Check the date of birth — the employee would be younger than 15 or older than 95."; render(); return; }
   if(COS().length && !coById(e.companyId)){ S.ui.empErr = "Choose the company (PT)."; render(); return; }
   if(!e.empNo){ S.ui.empErr = "Add the Employee ID."; render(); return; }
   e.empNo = e.empNo.toUpperCase();
@@ -4725,7 +4728,7 @@ async function setCfg(path, value){
 
 /* ================= modal & render ================= */
 /* ---- forms: required fields (*), shake on missing, confirm before an accidental close ---- */
-const REQ = {cand:["name"], pos:["title","division"], emp:["companyId","empNo","name","position","division","office","jobLevel","joinDate","exitDate"], task:["kind","title","period","supervisorId","due"],
+const REQ = {cand:["name"], pos:["title","division"], emp:["companyId","empNo","name","position","division","office","jobLevel","joinDate","birthDate","exitDate"], task:["kind","title","period","supervisorId","due"],
   rem:["title","date"], ann:["title","body"], quota:["amount","reason"], contract:["type","start","end"], ctedit:["start","end"], note:["text","date"], review:["strengths","improvements"], hol:["date","name"], link:["no","name"], apply:["start","end"]};
 function decorate(root){
   if(!root) return;
