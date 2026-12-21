@@ -1,12 +1,12 @@
 // ONEderland HRM — payslip generator.
 // Called by payroll staff (Payroll flag, HRD, Admin) from the Payroll page.
-//   action "preview":  one payslip, not stored, not encrypted, marked PREVIEW — returned as base64
+//   action "preview":  up to 25 payslips in one PDF (a page each), not stored, not encrypted, marked PREVIEW — returned as base64
 //   action "generate": up to 25 payslips; each PDF is password-protected with the employee's date of birth (DDMMYYYY),
 //                      stored privately at payslips/<employee id>/<period>.pdf and recorded in docs payslips/<employee id>_<period>
 //   action "check":    which employees lack a birth date (field names only)
 // Birth dates, addresses and phone numbers are read here with the service role — payroll staff never see them.
 import { createClient } from "npm:@supabase/supabase-js@2.117.2";
-import { buildSlip, type Img, type SlipData } from "./slip.ts";
+import { buildSlip, buildSlips, type Img, type SlipData } from "./slip.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
   const coAsset = (p?: string) => { if (!p) return Promise.resolve(null); if (!assetCache.has(p)) assetCache.set(p, asset(p)); return assetCache.get(p)!; };
   const divisions = (Array.isArray(ps.divisions) && ps.divisions.length ? ps.divisions : (cfg.divisions as string[]) || []).map(String);
 
-  const results: unknown[] = [];
+  const results: unknown[] = [], previews: SlipData[] = [], noDob: string[] = [];
   for (const raw of items) {
     const it = raw as Record<string, unknown>;
     const empId = String(it.empId || ""), period = String(it.period || "");
@@ -89,10 +89,7 @@ Deno.serve(async (req) => {
       bank: it.bank && typeof it.bank === "object" ? { name: str((it.bank as Record<string, unknown>).name, 40), account: str((it.bank as Record<string, unknown>).account, 40), holder: str((it.bank as Record<string, unknown>).holder, 60) } : undefined,
       income, deduction, signerName: String(ps.signerName || ""), signerTitle: String(ps.signerTitle || "Accounting"), letterhead: coHead || letterhead, stamp: coStamp || stamp, signature,
     };
-    if (body.action === "preview") {
-      const pdf = buildSlip({ ...data, preview: true });
-      return json(200, { preview: b64(pdf), hasBirthDate: !!m });
-    }
+    if (body.action === "preview") { previews.push(data); if (!m) noDob.push(empId); continue; }
     if (!m) { results.push({ empId, ok: false, error: "no_birth_date" }); continue; }
     const pdf = buildSlip({ ...data, password: `${m[3]}${m[2]}${m[1]}`, ownerPassword: crypto.randomUUID() + crypto.randomUUID() });
     const file = `${empId}/${period}.pdf`;
@@ -104,5 +101,6 @@ Deno.serve(async (req) => {
     const { error } = await admin.from("docs").upsert({ path, data: meta }, { onConflict: "path" });
     results.push(error ? { empId, ok: false, error: "record_failed" } : { empId, ok: true, version: meta.version, takeHome: meta.takeHome });
   }
+  if (body.action === "preview") return previews.length ? json(200, { preview: b64(buildSlips(previews)), hasBirthDate: !noDob.length, noDob, count: previews.length }) : json(200, { results });
   return json(200, { results });
 });

@@ -411,7 +411,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.29.0", SCHEMA = 2;
+const APP_VERSION = "4.30.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3447,7 +3447,8 @@ function vBpjs(){
       ${list.map(e => { const b = bpjsOf(e.id), v = bpjsAmounts(e.id) || {};
         return `<tr><td data-l="Employee">${who(e.id, `${e.empNo} · ${coCode(e) || ""}`)}</td><td data-l="BPJS TK">${bChip(bpjsActive(b, "tk"))}${b?.tk?.no ? `<div class="small muted">${esc(b.tk.no)}</div>` : ""}</td><td class="r num nw" data-l="TK staff">${rpx(v.tkstaff)}</td><td class="r num nw" data-l="TK company">${rpx(v.tkco)}</td>
           <td data-l="BPJS Kes">${bChip(bpjsActive(b, "kes"))}${b?.kes?.no ? `<div class="small muted">${esc(b.kes.no)}${b.kes.cls ? ` · Kelas ${esc(b.kes.cls)}` : ""}</div>` : ""}</td><td class="r num nw" data-l="Kes staff">${rpx(v.kesstaff)}</td><td class="r num nw" data-l="Kes company">${rpx(v.kesco)}</td>
-          <td class="r">${edit ? `<button class="btn sm" type="button" data-act="bpjs-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : `<button class="btn sm link" type="button" data-act="open-emp" data-id="${e.id}">Profile</button>`}</td></tr>`; }).join("") || `<tr><td colspan="8"><div class="empty">Nobody matches.</div></td></tr>`}</tbody></table></div></section>`;
+          <td class="r">${edit ? `<button class="btn sm" type="button" data-act="bpjs-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : `<button class="btn sm link" type="button" data-act="open-emp" data-id="${e.id}">Profile</button>`}</td></tr>`; }).join("") || `<tr><td colspan="8"><div class="empty">Nobody matches.</div></td></tr>`}</tbody></table></div></section>
+    <section class="card"><div class="card-h"><span class="tile c3">${ic("clock")}</span><h2>Upload history</h2></div><div class="card-b">${logList("bpjs")}</div></section>`;
 }
 function mBpjs(){
   const id = S.modal.id, e = emp(id), b = bpjsOf(id) || {}, k = "bpjs-" + id;
@@ -3532,7 +3533,8 @@ function vBank(){
       <select id="bk-f" style="width:auto"><option value="">Everyone</option><option value="missing" ${S.ui.bkF === "missing" ? "selected" : ""}>No account yet</option></select></div>
       <div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>Bank</th><th>Account no.</th><th>Account name</th><th>Updated</th><th></th></tr></thead><tbody>
       ${list.map(e => { const b = bankOf(e.id); return `<tr><td data-l="Employee">${who(e.id, `${e.empNo} · ${coCode(e) || ""}`)}</td><td data-l="Bank">${esc(b?.bank || "—")}</td><td data-l="Account no." class="num">${b?.account ? `<b>${esc(b.account)}</b>` : `<span class="muted">—</span>`}</td><td data-l="Account name">${esc(b?.account ? (b.holder || e.name) : "—")}</td>
-        <td data-l="Updated" class="small muted">${b?.updatedAt ? `${fmt(b.updatedAt.slice(0, 10))} · ${esc(first(b.updatedBy))}` : ""}</td><td class="r">${fin ? `<button class="btn sm" type="button" data-act="bank-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : ""}</td></tr>`; }).join("") || `<tr><td colspan="6"><div class="empty">Nobody matches.</div></td></tr>`}</tbody></table></div></section>`;
+        <td data-l="Updated" class="small muted">${b?.updatedAt ? `${fmt(b.updatedAt.slice(0, 10))} · ${esc(first(b.updatedBy))}` : ""}</td><td class="r">${fin ? `<button class="btn sm" type="button" data-act="bank-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : ""}</td></tr>`; }).join("") || `<tr><td colspan="6"><div class="empty">Nobody matches.</div></td></tr>`}</tbody></table></div></section>
+    <section class="card"><div class="card-h"><span class="tile c3">${ic("clock")}</span><h2>Upload history</h2></div><div class="card-b">${logList("bank")}</div></section>`;
 }
 const BANKS = ["BCA","BNI","BRI","Mandiri","BSI","CIMB Niaga","Permata","Danamon","BTN","OCBC","Maybank","Panin","BPD Bali","Bank Jago","SeaBank"];
 function mBank(){
@@ -3588,13 +3590,46 @@ function bankUpCard(){
     <div class="card-b stack">${U.problems.length ? `<div class="note warn">${ic("alert")}<div>${U.problems.slice(0, 10).map(esc).join("<br>")}</div></div>` : ""}
       <div class="row end"><button class="btn" type="button" data-act="bank-upclose">Cancel</button><button class="btn pri" type="button" data-act="bank-upgo" ${U.rows.length ? "" : "disabled"}>${ic("check")}Save ${U.rows.length} account(s)</button></div></div></section>`;
 }
+/* ---------- upload history (Payroll, Iuran BPJS, Rekening Karyawan) ----------
+   One doc per upload / publish: <collection>/_log~<time> = {kind, at, by, file, period?, ok, failed, items:[{empId, name, error, hint}]},
+   kept in the same collection so it has the same access (payroll: payruns; BPJS: bpjs; bank: bank). */
+const isLog = x => String(x?.id || "").startsWith("_log~");
+const LOG_FIX = [
+  [/no employee (matches|with id)/i, "The Employee ID isn't in the HRM. Use the latest template (IDs like SIB-0001) or check the employee's ID on the profile, then upload again."],
+  [/appears twice/i, "Delete the duplicate row in the file and upload again."],
+  [/isn't a valid amount|not a valid value/i, "Use numbers only, e.g. 5000000 or 5.000.000 (no letters); dates as DD/MM/YYYY. Fix the cell and upload again."],
+  [/no income/i, "The row has no income so it was skipped. Fill in the salary if this person should be paid."],
+  [/no_birth_date|date of birth/i, "Add the Date of birth on the employee's profile (Edit), then publish this month again — it is the payslip password."],
+  [/not_found|employee not found/i, "The employee no longer exists in the HRM (deleted or wrong ID). Remove the row or fix the ID."],
+  [/storage_failed|record_failed|server|network|fetch|timeout/i, "A server or connection problem. Check the internet and publish again — people already published are just updated, not duplicated."],
+  [/turned it into a number|format the column as text/i, "Excel changed the number. Format the column as Text, type the number again and upload."],
+  [/account no\. .* isn't valid/i, "Account numbers contain only digits (and dashes). Fix it and upload again."],
+  [/bank is empty/i, "Fill in the bank name (e.g. BCA) and upload again."]];
+const logHint = msg => (LOG_FIX.find(([re]) => re.test(String(msg))) || [, "Fix the row in the file and upload again. If it keeps failing, send this message to the HRM admin."])[1];
+const ERR_TXT = {no_birth_date:"No date of birth on the profile", not_found:"Employee not found", storage_failed:"Server storage error", record_failed:"Database error", bad_item:"Invalid row"};
+async function logUpload(col, x){
+  const at = new Date().toISOString(), doc = Object.assign({id:`_log~${at.replace(/[^0-9]/g, "")}${uid("").slice(0, 4)}`, at, by:S.realEmpId || S.me}, x);
+  doc.items = (doc.items || []).slice(0, 200).map(i => Object.assign({}, i, {error:String(i.error || "").slice(0, 300), hint:i.hint || logHint(i.error)}));
+  try { await store.put(col, doc); } catch(e){}
+}
+function logList(col){
+  const L = (S.R[col] || []).filter(isLog).sort((a,b) => b.at.localeCompare(a.at)).slice(0, 40);
+  if(!L.length) return `<div class="empty"><b>No uploads yet</b>Every upload is listed here with who did it, when, and what went wrong.</div>`;
+  const what = {publish:"Payslips published", check:"Salary sheet checked — not published", bpjs:"BPJS uploaded", bank:"Bank accounts uploaded"};
+  return `<div class="list">${L.map(x => `<details class="li" style="display:block"><summary style="display:flex;gap:10px;align-items:center;cursor:pointer;flex-wrap:wrap">
+      <span class="pill ${x.kind === "check" || (x.failed && !x.ok) ? "p-rejected" : x.failed ? "p-pending" : "p-approved"}">${x.kind === "check" ? "Not published" : x.failed ? (x.ok ? "Partly failed" : "Failed") : "OK"}</span>
+      <b style="flex:1;min-width:200px">${esc(what[x.kind] || x.kind)}${x.period ? ` · ${esc(periodLabel(x.period))}` : ""}<br><span class="small muted" style="font-weight:400">${esc(x.file || "")}</span></b>
+      <span class="small">${x.ok || 0} ok${x.failed ? ` · <b style="color:var(--bad)">${x.failed} problem${x.failed === 1 ? "" : "s"}</b>` : ""}</span>
+      <span class="small muted nw">${fmt(x.at.slice(0, 10))} ${x.at.slice(11, 16) ? new Date(x.at).toTimeString().slice(0, 5) : ""} · ${esc(nm(x.by))}</span></summary>
+    ${(x.items || []).length ? `<div class="tw" style="margin-top:8px"><table class="t"><thead><tr><th>Employee / row</th><th>Problem</th><th>How to fix</th></tr></thead><tbody>${x.items.map(i => `<tr><td>${esc(i.name || (i.empId ? nm(i.empId) : "—"))}</td><td>${esc(ERR_TXT[i.error] || i.error)}</td><td class="small">${esc(i.hint)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="small muted" style="margin:8px 0 0">No problems.</p>`}</details>`).join("")}</div>`;
+}
 function vPayroll(){
   if(!isPayroll()) return `<div class="card empty">Payroll is only available to Finance, HRD and Admin.</div>`;
   const tab = S.ui.paytab || "runs";
   const head = `<div class="page-h"><div><h1>Payroll</h1><p>Upload the month's salary sheet, check it, and publish password-protected payslips to every employee's profile. Employees download them from My Payslips.</p></div>
     <div class="row"><label class="f" style="width:170px;margin:0"><span class="small">Salary month</span><input type="month" id="pay-tpl-month" value="${esc(payMonth())}"></label><button class="btn" type="button" data-act="pay-tpl" title="Salary sheet for ${esc(periodLabel(payMonth()))} with each person's attendance recap">${ic("doc")}Salary template</button><button class="btn pri" type="button" data-act="pay-upload">${ic("upload")}Upload salaries</button></div></div>`;
-  const tabs = `<section class="card"><div class="tabs" role="tablist" style="padding:0 14px">${[["runs","Payslips"],["settings","Payslip layout"]].map(([k,l]) => `<button type="button" role="tab" data-act="paytab" data-v="${k}" aria-selected="${tab===k}">${l}</button>`).join("")}</div>`;
-  return head + (S.ui.payUp ? payUploadPanel() : "") + tabs + (tab === "settings" ? paySettingsBody() : payRunsBody()) + `</section>`;
+  const tabs = `<section class="card"><div class="tabs" role="tablist" style="padding:0 14px">${[["runs","Payslips"],["log","Upload history"],["settings","Payslip layout"]].map(([k,l]) => `<button type="button" role="tab" data-act="paytab" data-v="${k}" aria-selected="${tab===k}">${l}</button>`).join("")}</div>`;
+  return head + (S.ui.payUp ? payUploadPanel() : "") + tabs + (tab === "settings" ? paySettingsBody() : tab === "log" ? `<div class="card-b">${logList("payruns")}</div>` : payRunsBody()) + `</section>`;
 }
 function payRunsBody(){
   const slips = S.R.payslips || [], periods = [...new Set(slips.map(x => x.period))].sort().reverse();
@@ -3691,7 +3726,8 @@ async function readPayFile(file){
     const rows = X.utils.sheet_to_json(wb.Sheets[name], {header:1, raw:true, defval:""});
     const m0 = rows.slice(0, 3).find(r => /salary month/i.test(String(r[0] || "")));
     const per = m0 && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m0[1]).trim()) ? String(m0[1]).trim() : payMonth();
-    S.ui.payParse = {file:file.name, rows, period:per, payDate:""}; render(); }
+    S.ui.payParse = {file:file.name, rows, period:per, payDate:""}; render();
+    const R0 = buildPay(S.ui.payParse); if(R0.problems.length) logUpload("payruns", {kind:"check", file:file.name, period:per, ok:R0.items.length, failed:R0.problems.length, items:R0.problems.map(pr => ({name:pr.split(":")[0].replace(/^No employee matches.*/, "—"), error:pr}))}); }
   catch(e){ S.ui.payParse = {error:"This file couldn't be read. Upload the salary template (.xlsx)."}; render(); }
 }
 function buildPay(P){
@@ -3751,10 +3787,10 @@ function payUploadPanel(){
       ${R.warn.length ? `<div class="note warn">${ic("alert")}<div>${R.warn.slice(0,8).map(esc).join("<br>")}</div></div>` : ""}
       ${Object.keys(miss).length ? `<div class="note warn">${ic("alert")}<div><b>Missing on the profile:</b> ${Object.entries(miss).map(([id, f]) => `${esc(nm(id))} (${f.map(x => x === "birthDate" ? "date of birth — needed for the password" : x).join(", ")})`).join("; ")}. People without a date of birth are skipped; ask HRD to complete the profile.</div></div>` : ""}
       <div class="tw" style="border:1px solid var(--line);border-radius:10px"><table class="t rt pay-t"><thead><tr><th>Employee</th><th>Payslip no.</th><th class="r" title="Present / work days · late · absent">Attendance</th><th class="r">Overtime</th><th class="r">Income</th><th class="r">Deductions</th><th class="r">Take home</th></tr></thead><tbody>
-        ${R.items.slice(0, 50).map(x => `<tr><td data-l="Employee">${esc(nm(x.empId))}${x.revised ? ` <span class="tag">revised</span>` : ""}</td><td data-l="No" class="small">${esc(x.no)}</td>
+        ${R.items.slice(0, 50).map(x => `<tr><td data-l="Employee">${esc(nm(x.empId))}${x.revised ? ` <span class="tag">revised</span>` : ""} <button class="btn link sm" type="button" data-act="pay-preview" data-id="${x.empId}" title="Preview this payslip">Preview</button></td><td data-l="No" class="small">${esc(x.no)}</td>
           <td data-l="Attendance" class="r small">${x.att ? `${x.att[2] + x.att[6]}/${x.att[1]} days${x.att[3] ? ` · ${x.att[3]} late` : ""}${x.att[4] ? ` · <b style="color:var(--bad)">${x.att[4]} absent</b>` : ""}` : `<span class="muted">no data</span>`}</td><td data-l="Overtime" class="r num small">${x.att && x.att[8] ? x.att[8] + " h" : "—"}</td><td data-l="Income" class="r num">${rp(x.gross)}</td><td data-l="Deductions" class="r num">${rp(x.deductions)}</td><td data-l="Take home" class="r num"><b>${rp(x.takeHome)}</b></td></tr>`).join("")}</tbody></table></div>
       ${S.ui.payProgress ? `<div><b>Publishing… ${S.ui.payProgress.done}/${S.ui.payProgress.total}</b>${meter(S.ui.payProgress.done, Math.max(1, S.ui.payProgress.total), 2)}</div>` :
-      `<div class="row end"><button class="btn" type="button" data-act="pay-preview" ${R.items.length ? "" : "disabled"}>${ic("doc")}Preview first payslip</button><button class="btn pri" type="button" data-act="pay-publish" ${R.items.length && !R.problems.length ? "" : "disabled"}>${ic("check")}Publish ${R.items.length} payslip(s)</button></div>`}
+      `<div class="row end"><button class="btn" type="button" data-act="pay-preview" ${R.items.length ? "" : "disabled"}>${ic("doc")}Preview all ${R.items.length} payslip${R.items.length === 1 ? "" : "s"}</button><button class="btn pri" type="button" data-act="pay-publish" ${R.items.length && !R.problems.length ? "" : "disabled"}>${ic("check")}Publish ${R.items.length} payslip(s)</button></div>`}
     </div></section>`;
 }
 async function payCheck(){
@@ -3762,13 +3798,17 @@ async function payCheck(){
   try { const all = {}; for(let i = 0; i < R.items.length; i += 25){ const r = await window.HRM.payslip("check", R.items.slice(i, i + 25).map(x => ({empId:x.empId, period:x.period}))); Object.assign(all, r.missing || {}); }
     S.ui.payMissing = all; render(); } catch(e){}
 }
-function openPdf(b64){
+function openPdf(b64, name){
   const bin = atob(b64), a = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
-  const url = URL.createObjectURL(new Blob([a], {type:"application/pdf"})); const w = window.open(url, "_blank"); if(!w) download("Payslip_preview.pdf", a); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  const url = URL.createObjectURL(new Blob([a], {type:"application/pdf"})); const w = window.open(url, "_blank"); if(!w) download(name || "Payslip_preview.pdf", a); setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-async function payPreview(item){
-  toast("Building preview…");
-  try { const r = await window.HRM.payslip("preview", [item]); if(r.preview) openPdf(r.preview); if(r.hasBirthDate === false) toast(`${nm(item.empId)} has no date of birth — the real payslip can't be password-protected yet.`); }
+/* preview one payslip or all of them: one PDF with a page per employee (25 per PDF), marked PREVIEW, not saved */
+async function payPreview(items){
+  items = [].concat(items); toast(items.length > 1 ? `Building the preview of ${items.length} payslips…` : "Building preview…");
+  const noDob = [];
+  try { for(let i = 0; i < items.length; i += 25){ const part = items.slice(i, i + 25), r = await window.HRM.payslip("preview", part);
+      if(r.preview) openPdf(r.preview, items.length > 25 ? `Payslip_preview_${i / 25 + 1}.pdf` : undefined); noDob.push(...(r.noDob || (r.hasBirthDate === false ? [part[0].empId] : []))); }
+    if(noDob.length) toast(`${noDob.map(nm).join(", ")}: no date of birth — the real payslip can't be published until it's added.`); }
   catch(e){ toast("Preview failed: " + (e?.message || "server error")); }
 }
 async function payPublish(){
@@ -3786,6 +3826,7 @@ async function payPublish(){
       {heading:`Your ${periodLabel(P.period)} payslip ${x.version > 1 ? "was updated" : "is ready"}`, intro:`Your payslip for ${periodLabel(P.period)} is available in the HRM.${x.version > 1 ? " It replaces the earlier version." : ""}\n\n${PW_HINT}`, rows:[["Period", periodLabel(P.period)], ["Payslip no.", it?.no || ""], ["Pay date", fmt(it?.payDate)]], tone:"ok", cta:{label:"Download payslip", go:"payslips", ref:""}}); }
   const run0 = {id:P.period, period:P.period, file:P.file, count:ok.length, failed:fail.length, takeHome:R.items.filter(x => ok.some(o => o.empId === x.empId)).reduce((s, x) => s + x.takeHome, 0), by:S.me, at:new Date().toISOString()};
   try { await S.db.collection("payruns").doc(P.period).set(run0); } catch(e){}
+  await logUpload("payruns", {kind:"publish", file:P.file, period:P.period, ok:ok.length, failed:fail.length, items:fail.map(f => ({empId:f.empId, name:nm(f.empId), error:f.error}))});
   audit("payslips_published", periodLabel(P.period), `${ok.length} published${fail.length ? `, ${fail.length} failed` : ""}`);
   S.ui.payProgress = null;
   const why = {no_birth_date:"no date of birth", not_found:"employee not found", storage_failed:"storage error", record_failed:"database error"};
@@ -5651,13 +5692,15 @@ document.addEventListener("click", async ev => {
     case "bpjs-edit": if(!isHR()) return; S.ui.bpErr = ""; S.modal = {kind:"bpjs", id}; renderModal(); return;
     case "bpjs-tpl": bpjsTemplate(); return;
     case "bpjs-upclose": S.ui.bpUp = null; render(); return;
-    case "bpjs-upgo": { const U = S.ui.bpUp; if(!U?.rows?.length || !isHR()) return; S.ui.bpUp = null; await bpjsWrite(U.rows, `upload ${U.file}`); return; }
+    case "bpjs-upgo": { const U = S.ui.bpUp; if(!U?.rows?.length || !isHR()) return; S.ui.bpUp = null; await bpjsWrite(U.rows, `upload ${U.file}`);
+      await logUpload("bpjs", {kind:"bpjs", file:U.file, ok:U.rows.length, failed:U.problems.length, items:U.problems.map(pr => ({name:pr.split(":")[0].replace(/^No employee with ID.*/, "—"), error:pr}))}); render(); return; }
     case "bank-edit": if(!isFinance()) return; S.ui.bkErr = ""; S.ui.bkClr = ""; S.modal = {kind:"bank", id}; renderModal(); return;
     case "bank-clear": if(!isFinance()) return; if(S.ui.bkClr !== id){ S.ui.bkClr = id; renderModal(); return; } S.ui.bkClr = ""; S.modal = null; renderModal();
       await run(async () => { await store.del("bank", id); audit("bank_removed", nm(id), ""); }, "Bank account removed."); return;
     case "bank-tpl": bankTemplate(); return;
     case "bank-upclose": S.ui.bkUp = null; render(); return;
-    case "bank-upgo": { const U = S.ui.bkUp; if(!U?.rows?.length || !isFinance()) return; S.ui.bkUp = null; await bankWrite(U.rows, `upload ${U.file}`); return; }
+    case "bank-upgo": { const U = S.ui.bkUp; if(!U?.rows?.length || !isFinance()) return; S.ui.bkUp = null; await bankWrite(U.rows, `upload ${U.file}`);
+      await logUpload("bank", {kind:"bank", file:U.file, ok:U.rows.length, failed:U.problems.length, items:U.problems.map(pr => ({name:pr.split(":")[0].replace(/^No employee with ID.*/, "—"), error:pr}))}); render(); return; }
     case "pd-edit": S.ui.pdErr = ""; S.modal = {kind:"pd", id}; renderModal(); return;
     case "pd-view": pdView(id, v); return;
     case "pd-file-del": pdFileDel(id, v); return;
@@ -5699,7 +5742,7 @@ document.addEventListener("click", async ev => {
     case "pay-tpl": if(isPayroll()) await payTemplate(); return;
     case "pay-upload": if(!isPayroll()) return; S.ui.payUp = true; S.ui.payParse = null; S.ui.payMissing = null; render(); return;
     case "pay-upclose": S.ui.payUp = false; S.ui.payParse = null; S.ui.payMissing = null; render(); return;
-    case "pay-preview": { if(!isPayroll()) return; const R = buildPay(S.ui.payParse || {}); if(R.items[0]) await payPreview(R.items[0]); return; }
+    case "pay-preview": { if(!isPayroll()) return; const R = buildPay(S.ui.payParse || {}), list = id ? R.items.filter(x => x.empId === id) : R.items; if(list.length) await payPreview(list); return; }
     case "pay-preview-sample": { if(!isPayroll()) return; const c = paySet(), e = activeE().find(x => !x.system && (!v || x.companyId === v)); if(!e){ toast(v ? "No employee in this PT yet." : "Add an employee first."); return; }
       const per = today().slice(0,7), [y, m] = per.split("-").map(Number);
       await payPreview({empId:e.id, period:per, payDate:today(), no:`1/${c.prefix}/${ROMAN[m-1]}/${y}`, attendance:[], bank:{name:"BCA", account:"0000000000", holder:e.name}, income:c.income.map((k, i) => [k, i === 0 ? 10000000 : i === 1 ? 500000 : 0]), deduction:c.deduction.map((k, i) => [k, i === 0 ? 200000 : i === 1 ? 100000 : 0])}); return; }

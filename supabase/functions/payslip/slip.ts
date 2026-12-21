@@ -47,11 +47,25 @@ export function terbilang(n: number): string {
   return (s.charAt(0).toUpperCase() + s.slice(1) + " rupiah" + (sen ? " " + t(sen) + " sen" : "")).replace(/\s+/g, " ");
 }
 
-export function buildSlip(d: SlipData): Uint8Array {
+function newDoc(d: SlipData, title: string) {
   const opts: Record<string, unknown> = { unit: "pt", format: "a4", orientation: "portrait", compress: true };
   if (d.password) opts.encryption = { userPassword: d.password, ownerPassword: d.ownerPassword || crypto.randomUUID(), userPermissions: ["print"] };
   const doc = new jsPDF(opts as never);
-  doc.setProperties({ title: `Slip Gaji ${d.name} ${periodLong(d.period)}`, subject: "Payslip", author: d.company, creator: "ONEderland HRM" });
+  doc.setProperties({ title, subject: "Payslip", author: d.company, creator: "ONEderland HRM" });
+  return doc;
+}
+// one payslip (published: password-protected)
+export function buildSlip(d: SlipData): Uint8Array {
+  const doc = newDoc(d, `Slip Gaji ${d.name} ${periodLong(d.period)}`); drawSlip(doc, d);
+  return new Uint8Array(doc.output("arraybuffer"));
+}
+// preview of many payslips: one page each, in one PDF, never encrypted
+export function buildSlips(list: SlipData[]): Uint8Array {
+  const doc = newDoc({ ...list[0], password: undefined }, `Preview slip gaji ${periodLong(list[0]?.period || "")} (${list.length})`);
+  list.forEach((d, i) => { if (i) doc.addPage(); drawSlip(doc, { ...d, preview: true, password: undefined }); });
+  return new Uint8Array(doc.output("arraybuffer"));
+}
+function drawSlip(doc: jsPDF, d: SlipData): void {
   type T = { size?: number; bold?: boolean; color?: RGB; align?: "left" | "right" | "center"; italic?: boolean; maxW?: number };
   const txt = (s: string, x: number, y: number, o: T = {}) => {
     doc.setFont("helvetica", o.bold ? (o.italic ? "bolditalic" : "bold") : o.italic ? "italic" : "normal");
@@ -144,9 +158,8 @@ export function buildSlip(d: SlipData): Uint8Array {
 
   // ── preview watermark & footer ──────────────────────────────────────────
   if (d.preview) { doc.saveGraphicsState(); doc.setGState(new (doc as unknown as { GState: new (o: unknown) => unknown }).GState({ opacity: 0.08 }) as never); txt("PREVIEW", W / 2, H / 2 + 40, { size: 110, bold: true, color: [178, 98, 5], align: "center" }); doc.restoreGraphicsState(); }
-  if (orig) return new Uint8Array(doc.output("arraybuffer"));   // the letterhead version ends like the paper payslip: no extra footer
+  if (orig) return;   // the letterhead version ends like the paper payslip: no extra footer
   hline(M, W - M, H - 52);
   txt("Dokumen ini bersifat RAHASIA dan hanya untuk karyawan yang bersangkutan. Slip gaji diterbitkan secara elektronik dan sah tanpa tanda tangan basah.", W / 2, H - 38, { size: 6.8, color: muted, align: "center" });
   txt(`${d.company} · ${d.no} · ${periodLong(d.period)}${d.password ? " · dilindungi kata sandi (tanggal lahir DDMMYYYY)" : ""} · ONEderland HRM`, W / 2, H - 27, { size: 6.5, color: muted, align: "center" });
-  return new Uint8Array(doc.output("arraybuffer"));
 }
