@@ -409,7 +409,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.28.3", SCHEMA = 2;
+const APP_VERSION = "4.28.4", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3455,21 +3455,21 @@ function payRecap(e, ym){
 async function payTemplate(){
   const c = paySet(), ym = payMonth(), oti = c.income.findIndex(k => /overtime|lembur/i.test(k));
   try { const X = await loadXLSX(), wb = X.utils.book_new();
-    const head = PAY_FIXED.concat(c.income, c.deduction, PAY_BANK, ATT_RECAP.map(h => h + " (info)"), ["PT (info)"]);
-    const groups = PAY_FIXED.map(() => "").concat(["Penambah"], c.income.slice(1).map(() => ""), ["Pengurang"], c.deduction.slice(1).map(() => ""), ["Transfer"], PAY_BANK.slice(1).map(() => ""), ["Attendance (info)"], ATT_RECAP.slice(1).map(() => ""), [""]);
+    const head = PAY_FIXED.concat(c.income, c.deduction, PAY_BANK, ["PT (info)"]);   // no attendance columns (not on the payslip since 4.26.1)
+    const groups = PAY_FIXED.map(() => "").concat(["Penambah"], c.income.slice(1).map(() => ""), ["Pengurang"], c.deduction.slice(1).map(() => ""), ["Transfer"], PAY_BANK.slice(1).map(() => ""), [""]);
     const list = activeE().filter(e => !e.system && e.joinDate <= `${ym}-31` && (!e.exitDate || e.exitDate >= `${ym}-01`)).sort((a,b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name));
     let withAtt = 0;
     const rows = list.map(e => { const R = payRecap(e, ym); if(R.has) withAtt++;
-      return [e.empNo, e.name, "", divOf(e), (privOf(e.id).contract?.type) || e.status || ""].concat(c.income.map((_, i) => i === oti && R.otPay ? R.otPay : ""), c.deduction.map(() => ""), PAY_BANK.map(() => ""), R.has ? R.row : [e.office || ""].concat(ATT_RECAP.slice(1).map(() => "")), [coOf(e)?.name || ""]); });
+      return [e.empNo, e.name, "", divOf(e), (privOf(e.id).contract?.type) || e.status || ""].concat(c.income.map((_, i) => i === oti && R.otPay ? R.otPay : ""), c.deduction.map(() => ""), PAY_BANK.map(() => ""), [coOf(e)?.name || ""]); });
     const ws = X.utils.aoa_to_sheet([["Salary month", ym, periodLabel(ym)], groups].concat([head], rows)); ws["!cols"] = head.map(h => ({wch:Math.max(12, h.length + 3)})); X.utils.book_append_sheet(wb, ws, "Salaries");
     const help = X.utils.aoa_to_sheet([["How to fill the salary sheet"],[""],["• One row per employee. Employee ID must match the HRM (it's pre-filled for all active employees)."],["• Amounts in rupiah without “Rp” or dots, e.g. 10500000 (decimals with a point: 2101595.15). Leave empty or 0 for none."],["• Payslip No is optional — leave it empty to number automatically (e.g. 106/" + c.prefix + "/VII/2026)."],["• Division and Status are pre-filled from the employee's profile (Status = contract type, e.g. PKWT); change them if this payslip needs something else, or clear them to use the profile."],["• Columns under “Penambah” are income and under “Pengurang” are deductions — add, remove or rename columns there and the payslip follows. Take home pay = total Penambah − total Pengurang."],["• Bank / Account No / Account Name are printed under “Ditransfer ke” on the payslip (optional)."],["• Choose the month and pay date in the HRM when uploading. Uploading the same month again replaces those payslips (marked revised)."],["• Each payslip PDF is protected with the employee's date of birth (DDMMYYYY). Employees without a date of birth on their profile are skipped."],
-      ["• Columns marked (info) are the attendance recap for " + periodLabel(ym) + " from the HRM (same numbers as the Attendance report). They're for reference and are ignored when you upload."],
+      ["• The PT (info) column is for reference only and is ignored when you upload."],
       ["• Overtime hours = time after the scheduled end (" + sched().end + ") on workdays plus all hours worked on days off, counting only days with at least " + (c.otMin === "" || c.otMin == null ? 30 : Number(c.otMin)) + " minutes."],
       [Number(c.otRate) ? "• The “" + (c.income[oti] || "Overtime") + "” column is pre-filled with overtime hours × Rp " + Number(c.otRate).toLocaleString("id-ID") + " per hour. Change it if needed." : "• Set an overtime rate in Payroll → Payslip layout to pre-fill the Overtime column automatically."],
       ["• Uploading for a month: the month in cell B1 is used (you can still change it before publishing)."]]);
     help["!cols"] = [{wch:120}]; X.utils.book_append_sheet(wb, help, "How to use");
     await download(`ONEderland_Salary_${ym}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"}));
-    toast(withAtt ? `Salary sheet for ${periodLabel(ym)} with attendance for ${withAtt} of ${list.length} people.` : `Salary sheet for ${periodLabel(ym)} — no attendance uploaded for that month yet.`); }
+    toast(`Salary sheet for ${periodLabel(ym)} — ${list.length} employee${list.length === 1 ? "" : "s"}.`); }
   catch(e){ toast("The template couldn't be created."); }
 }
 // amounts: numbers as-is; text in Indonesian (8.000.000 / 2.101.595,15) or English (8,000,000 / 2101595.15) style
