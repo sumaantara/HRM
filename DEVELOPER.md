@@ -90,6 +90,8 @@ Every record is a JSON document addressed by a path `collection/id`. Main collec
 | `requests` | `requests/r123` | leave / WFH with approval steps |
 | `attendance` | `attendance/e10_2026-11` | one doc per person per month; `days[date]` holds machine scans `mp`, tablet scans `kp` / `kh` |
 | `candidates` | `candidates/c12`, `candidates/pos…` | HR only. Candidates (stages Interview 1 → Interview 2 → Background Check → Offer → Hired, document links in `docs`) **and** open positions (`kind:"position"`, applicant count) |
+| `personal` | `personal/e10` | Personal Data tab: marital status, place of birth, mother's name, blood type, religion, personal email, registered + current address, KTP / passport no., emergency contact, last education, `files` (meta of the scans). **HR and the employee only** — not supervisors, GM or Finance (`0013_personal_data.sql`, `hrm_personal_own`) |
+| `personalfiles` | `personalfiles/e10~ktp` | the KTP / passport scan as a data URL (≤ ~600 KB); not subscribed, loaded on View. Same access as `personal` |
 | `ivfb` | `ivfb/<user id>` | each interviewer's own approve/reject + comment per candidate; HR copies them into `candidate.feedback` (`0011_interviews.sql`) |
 | `reviews`, `appraisals` | | performance |
 
@@ -103,7 +105,7 @@ Every record is a JSON document addressed by a path `collection/id`. Main collec
 | `settings`-type docs | | holidays, machines, payslip layout, notifications |
 
 Who may read/write each collection is decided in the database by `public.hrm_rule_level()` (the latest version is in the
-highest-numbered migration that redefines it — `0011_interviews.sql`; later migrations only add policies) together with `hrm_level()` (0 not linked · 1 employee · 2 HR · 3 owner).
+highest-numbered migration that redefines it — `0013_personal_data.sql`; later migrations only add policies) together with `hrm_level()` (0 not linked · 1 employee · 2 HR · 3 owner).
 **The browser is never trusted** — hiding a button is UX, the database rule is the security.
 
 ## 5. Rules for changing things

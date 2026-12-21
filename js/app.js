@@ -99,7 +99,7 @@ const DEFAULT_CONFIG = {
 /* ================= state ================= */
 const S = {
   mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],positions:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
-  R:{employees:[],private:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
+  R:{employees:[],private:[],personal:[],personalfiles:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
   pv:{}, P:{}, prof:{}, profAsk:new Set(), errors:[], mySubs:[], uid:null, who:null, user:null, canEdit:false, canWrite:null, isOwner:false, realEmpId:null, preview:null, loadedAll:false, offline:false,
   config:clone(DEFAULT_CONFIG), me:null, view:"dashboard", prm:{}, pop:null, modal:null, drafts:{}, ui:{}, loaded:{}, q:""
 };
@@ -290,7 +290,7 @@ const store = {
   },
   async del(col, id){
     previewGuard();
-    if(S.mode === "db"){ await withRetry(() => S.db.collection(col).doc(id).delete()); if(col === "employees") await withRetry(() => S.db.collection("private").doc(id).delete()); }
+    if(S.mode === "db"){ await withRetry(() => S.db.collection(col).doc(id).delete()); if(col === "employees"){ await withRetry(() => S.db.collection("private").doc(id).delete()); for(const p of [`personal/${id}`, `personalfiles/${id}~ktp`, `personalfiles/${id}~passport`]) try { await S.db.doc(p).delete(); } catch(e){} } }
     if(S.R[col]) S.R[col] = S.R[col].filter(x => x.id !== id); if(col === "employees") S.R.private = S.R.private.filter(x => x.id !== id); rebuild();
   },
   async config(c){ previewGuard(); if(S.mode === "db") await withRetry(() => S.db.collection("config").doc("main").set(c)); else S.config = c; }
@@ -383,11 +383,11 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.23.1", SCHEMA = 2;
+const APP_VERSION = "4.24.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
-const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster"];
+const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
-const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster"];
+const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles"];
 const DB_RULES = [
   {path:"", read:"interact", write:"admin"},
   {path:"requests", read:"interact", write:"interact"},
@@ -632,7 +632,7 @@ async function mirror(force){
     want[e.userId + "/self"] = {empId:e.id, p:privOf(e.id), reviews:S.R.reviews.filter(r => r.empId === e.id), reminders:remindersOf(e, "self")};
     const team = reports(e.id);
     if(team.length){ const ids = new Set(team.map(m => m.id));
-      want[e.userId + "/team"] = {p:Object.fromEntries(team.map(m => [m.id, privOf(m.id)])), reviews:S.R.reviews.filter(r => ids.has(r.empId) || r.reviewerId === e.id), reminders:remindersOf(e, "team", ids)}; }
+      want[e.userId + "/team"] = {p:Object.fromEntries(team.map(m => { const x = privOf(m.id); delete x.address; return [m.id, x]; })), reviews:S.R.reviews.filter(r => ids.has(r.empId) || r.reviewerId === e.id), reminders:remindersOf(e, "team", ids)}; }
   }
   let n = 0;
   for(const [k, v] of Object.entries(want)){
@@ -935,7 +935,7 @@ function userMenu(people){
 }
 function searchResults(){
   const q = S.q.trim().toLowerCase();
-  const people = E().filter(e => canViewEmp(e.id) && (e.name+" "+e.position+" "+divOf(e)+" "+e.empNo).toLowerCase().includes(q)).slice(0,6);
+  const people = E().filter(e => canViewEmp(e.id) && (e.name+" "+(e.nickname||"")+" "+e.position+" "+divOf(e)+" "+e.empNo).toLowerCase().includes(q)).slice(0,6);
   const reqs = visibleRequests().filter(r => (r.no+" "+nm(r.empId)+" "+typeName(r)).toLowerCase().includes(q)).slice(0,5);
   return `<div class="pop" style="left:0;right:auto;width:100%">${people.length || reqs.length ? `
     ${people.length?`<div class="label" style="padding:12px 14px 4px">Employees</div>${people.map(e => `<button class="res" type="button" data-act="open-emp" data-id="${e.id}">${av(e.id,"sm")}<span><b style="font-weight:600">${esc(e.name)}</b><br><span class="small muted">${esc(e.position)} · ${esc(divOf(e))}</span></span></button>`).join("")}`:""}
@@ -1485,14 +1485,14 @@ function vProfile(){
   const id = S.prm.id || S.me, e = emp(id); if(!e) return `<div class="card empty">Employee not found.</div>`;
   if(!canViewEmp(id)) return `<div class="card empty"><b>Profile not available</b>You can see your own profile${isLead() ? " and the people in your team" : ""}. <button class="btn link" type="button" data-act="go" data-v="profile">Open my profile</button></div>`;
   const priv = canSeePrivate(id), tab = S.ui.ptab || "overview", self = id === S.me;
-  const tabs = [["overview","Overview"],["contract","Contract"],["history","History & Notes"],["leave","Leave & Quota"],["attendance","Attendance"],["performance","Performance"],["payslips","Payslips"]].filter(([k]) => k === "overview" || (k === "payslips" ? (self || isPayroll()) && !e.system : priv));
+  const tabs = [["overview","Overview"],["contract","Contract"],["history","History & Notes"],["leave","Leave & Quota"],["attendance","Attendance"],["performance","Performance"],["payslips","Payslips"],["personal","Personal Data"]].filter(([k]) => k === "overview" || (k === "payslips" ? (self || isPayroll()) && !e.system : k === "personal" ? canPersonal(e.id) && !e.system : priv));
   if(!tabs.some(t => t[0] === tab)) S.ui.ptab = "overview";
   const cs = contractState(e.contract), sup = e.supervisorId;
-  const body = {overview:pOverview, contract:pContract, history:pHistory, leave:pLeave, attendance:pAttendance, performance:pPerformance, payslips:pPayslips}[S.ui.ptab||"overview"](e);
+  const body = {overview:pOverview, contract:pContract, history:pHistory, leave:pLeave, attendance:pAttendance, performance:pPerformance, payslips:pPayslips, personal:pPersonal}[S.ui.ptab||"overview"](e);
   return `${!self && isLead() ? `<div><button class="btn link" type="button" data-act="go" data-v="directory">${ic("left")}${isMgmt() ? "Employees Directory" : "My Team"}</button></div>` : ""}
   <section class="card"><div class="card-b row" style="gap:20px;align-items:center"><div class="avwrap">${av(e.id,"lg")}${canEditPhoto(e.id) ? `<label class="avbtn" title="Change photo"><input type="file" accept="image/*" data-photo="${e.id}" aria-label="Change profile photo">${ic("edit")}</label>` : ""}
       ${canEditPhoto(e.id) && e.photo ? `<button class="btn link small" type="button" data-act="photo-del" data-id="${e.id}" style="display:block;margin:6px auto 0">Remove</button>` : ""}</div>
-    <div style="flex:1;min-width:220px"><h1>${esc(e.name)}</h1><p class="muted">${esc(e.position)} · ${esc(divOf(e))}${e.office ? ` · ${ic("pinmap","inline")} ${esc(e.office)}` : ""}</p>
+    <div style="flex:1;min-width:220px"><h1>${esc(e.name)}${e.nickname ? ` <span class="muted" style="font-weight:400">“${esc(e.nickname)}”</span>` : ""}</h1><p class="muted">${esc(e.position)} · ${esc(divOf(e))}${e.office ? ` · ${ic("pinmap","inline")} ${esc(e.office)}` : ""}</p>
       <div class="row" style="gap:8px;margin-top:10px"><span class="tag">${esc(e.empNo)}</span>${coOf(e) ? `<span class="tag" title="Company">${esc(coOf(e).name)}</span>` : ""}<span class="pill ${e.status==="Probation"?"p-info":e.status==="Resigned"?"p-cancelled":"p-active"}">${esc(e.status)}</span><span class="tag">${esc(jobOf(e))}</span>${e.role==="hrd"?`<span class="tag">HRD admin</span>`:""}${priv?`<span class="pill p-${cs.k}">${esc(e.contract?.type||"")} · ${esc(cs.t)}</span>`:""}</div></div>
     <div class="row">${isHR() && !e.system ? `<span class="pill ${inviteState(e)[1]}" title="HRM account">${esc(inviteState(e)[0])}</span>${canInvite(e) ? `<button class="btn" type="button" data-act="invite" data-id="${e.id}">${ic("mail")}${e.invitedAt ? "Resend invitation" : "Send invitation"}</button>` : ""}` : ""}
       ${isHR() ? `<button class="btn" type="button" data-act="emp-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : ""}
@@ -1535,10 +1535,95 @@ async function mfaConfirm(){
   try { await window.HRM.mfa.confirm(S.ui.mfaEnroll.id, code); S.modal = null; S.ui.mfaEnroll = null; S.ui.mfaErr = ""; renderModal(); audit("mfa_enabled", nm(S.realEmpId), ""); toast("Two-step verification is on. You'll enter a code from the app each time you sign in."); render(); }
   catch(e){ S.ui.mfaErr = e?.message || "That code didn't work."; renderModal(); document.getElementById("mfa-code")?.focus(); }
 }
+/* ---------- personal data: only HRD and the employee themselves (personal/<empId>; the KTP / passport scans in
+   personalfiles/<empId>~ktp|passport, loaded only when opened — 0013_personal_data.sql). Everything is optional and can be filled in later. */
+const canPersonal = id => !!id && (isHR() || id === S.me);
+const personalOf = id => (S.R.personal || []).find(x => x.id === id) || null;
+const PD_OPT = {marital:["Single","Married","Divorced","Widowed"], blood:["A","B","AB","O"], religion:["Islam","Kristen Protestan","Katolik","Hindu","Buddha","Konghucu","Lainnya"],
+  edu:["SD","SMP","SMA / SMK","D1","D2","D3","D4","S1","S2","S3"], rel:["Spouse","Parent","Sibling","Child","Relative","Friend"]};
+const PD = [["Personal", "user", [["maritalStatus","Marital status","sel:marital"],["birthPlace","Place of birth"],["motherName","Mother's name"],["bloodType","Blood type","sel:blood"],["religion","Religion","sel:religion"],["personalEmail","Personal email","email"]]],
+  ["Address", "pinmap", [["registeredAddress","Registered address (as on KTP)","area"],["currentAddress","Current address","area"]]],
+  ["Identity", "shield", [["ktpNo","KTP No."],["passportNo","Passport No."]]],
+  ["Emergency contact", "alert", [["emName","Name"],["emPhone","Contact No.","tel"],["emRelation","Relation","list:rel"]]],
+  ["Last education", "brief", [["eduLevel","Level","sel:edu"],["eduInstitution","Institution"],["eduMajor","Major"],["eduGpa","GPA"]]]];
+const PD_KEYS = PD.flatMap(g => g[2].map(f => f[0]));
+const PD_FILES = [["ktp","KTP"],["passport","Passport"]];
+/* the old single address field becomes the registered address until it is filled in */
+const pdVal = (e, x, k) => k === "registeredAddress" ? (x?.registeredAddress ?? (e.address || "")) : (x?.[k] || "");
+function pPersonal(e){
+  if(!canPersonal(e.id)) return "";
+  const x = personalOf(e.id), filled = PD_KEYS.filter(k => pdVal(e, x, k)).length, files = x?.files || {};
+  const show = (k, v) => k === "personalEmail" && v ? `<a href="mailto:${esc(v)}">${esc(v)}</a>` : v ? esc(v).replace(/\n/g, "<br>") : `<span class="muted">—</span>`;
+  return `<div class="note">${ic("shield")}<div style="flex:1">Only HRD and ${e.id === S.me ? "you" : esc(first(e.id))} can see this page. ${filled}/${PD_KEYS.length} fields filled${x?.updatedAt ? ` · last updated ${fmt(x.updatedAt.slice(0,10))} by ${esc(nm(x.updatedBy))}` : ""}.</div>
+      <button class="btn sm pri" type="button" data-act="pd-edit" data-id="${e.id}">${ic("edit")}${filled ? "Edit" : "Fill in"}</button></div>
+    <div class="grid two">${PD.map(([title, icon, fields]) => `<section class="card"><div class="card-h"><span class="tile c3">${ic(icon)}</span><h2>${title}</h2></div><div class="card-b kv">
+      ${fields.map(([k, l]) => `<div><span>${esc(l)}</span>${show(k, pdVal(e, x, k))}</div>`).join("")}
+      ${title === "Identity" ? PD_FILES.map(([k, l]) => { const f = files[k]; return `<div><span>${l} scan</span><div class="row" style="gap:6px;flex-wrap:wrap">${f ? `<button class="btn sm" type="button" data-act="pd-view" data-id="${e.id}" data-v="${k}">${ic("doc")}View</button><span class="small muted">${esc(f.name || "")} · ${fmt((f.at || "").slice(0,10))}</span>` : `<span class="muted">Not uploaded</span>`}
+          <label class="btn sm">${ic("upload")}${f ? "Replace" : "Upload"}<input type="file" accept="image/*,application/pdf" data-pdfile="${k}" data-id="${e.id}" hidden></label>${f ? `<button class="btn sm link" type="button" data-act="pd-file-del" data-id="${e.id}" data-v="${k}">${S.ui.pdDel === e.id + k ? "Tap again to remove" : "Remove"}</button>` : ""}</div></div>`; }).join("") : ""}</div></section>`).join("")}</div>`;
+}
+function mPersonal(){
+  const id = S.modal.id, e = emp(id), x = personalOf(id), k = "pd-" + id;
+  const field = ([n, l, t = "text"]) => { const v = dv(k, n, pdVal(e, x, n));
+    if(t.startsWith("sel:")) return `<label class="f"><span>${esc(l)}</span><select name="${n}"><option value="">—</option>${[...new Set(PD_OPT[t.slice(4)].concat(v ? [v] : []))].map(o => `<option ${v===o?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
+    if(t.startsWith("list:")) return `<label class="f"><span>${esc(l)}</span><input type="text" name="${n}" list="dl-${n}" value="${esc(v)}"><datalist id="dl-${n}">${PD_OPT[t.slice(5)].map(o => `<option value="${esc(o)}">`).join("")}</datalist></label>`;
+    if(t === "area") return `<label class="f full"><span>${esc(l)}</span><textarea name="${n}" rows="2">${esc(v)}</textarea></label>`;
+    return `<label class="f"><span>${esc(l)}</span><input type="${t}" name="${n}" value="${esc(v)}" ${n === "ktpNo" ? 'inputmode="numeric" maxlength="16"' : n === "eduGpa" ? 'inputmode="decimal" maxlength="5" placeholder="3.45"' : ""}></label>`; };
+  return `<form data-draft="${k}" data-submit="pd" data-id="${id}" novalidate><div class="md-h"><span class="tile c3">${ic("user")}</span><h2>Personal data · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b stack"><p class="small muted" style="margin:0">All fields are optional — fill in what you have now and the rest later. Only HRD and ${id === S.me ? "you" : esc(first(id))} can see this data. The KTP / passport scans are uploaded on the Personal Data page.</p>
+    ${PD.map(([title, , fields]) => `<div><h3 class="sub">${title}</h3><div class="fields">${fields.map(field).join("")}</div></div>`).join("")}
+    ${S.ui.pdErr ? `<ul class="errs"><li>${esc(S.ui.pdErr)}</li></ul>` : ""}</div>
+  <div class="md-f"><span style="flex:1"></span><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save</button></div></form>`;
+}
+async function savePersonal(id){
+  if(!canPersonal(id)) return;
+  const e = emp(id), x0 = personalOf(id), k = "pd-" + id, x = Object.assign({id, empId:id}, x0 || {});
+  for(const n of PD_KEYS) x[n] = String(dv(k, n, pdVal(e, x0, n)) || "").trim();
+  if(x.ktpNo && !/^\d{16}$/.test(x.ktpNo)){ S.ui.pdErr = "KTP No. has 16 digits."; renderModal(); return; }
+  if(x.personalEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.personalEmail)){ S.ui.pdErr = "The personal email doesn't look right."; renderModal(); return; }
+  if(x.eduGpa){ x.eduGpa = x.eduGpa.replace(",", "."); if(!/^\d(\.\d{1,2})?$/.test(x.eduGpa) || Number(x.eduGpa) > 4){ S.ui.pdErr = "GPA is a number from 0 to 4, e.g. 3.45."; renderModal(); return; } }
+  x.updatedAt = new Date().toISOString(); x.updatedBy = S.me; S.ui.pdErr = ""; S.modal = null; delete S.drafts[k];
+  await run(async () => { await store.put("personal", x); audit("personal_data_saved", `${e.empNo} ${e.name}`, ""); }, "Personal data saved.");
+}
+const pdPath = (id, kind) => `personalfiles/${id}~${kind}`;
+async function pdUpload(id, kind, file){
+  if(!canPersonal(id) || !file) return;
+  let data;
+  try {
+    if(/^image\//.test(file.type)){ data = await imageToDataURL(file, {maxW:1800, maxH:1800}); }
+    else if(file.type === "application/pdf"){ data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); }); }
+    else { toast("Upload a photo (JPG, PNG) or a PDF."); render(); return; }
+  } catch(e){ toast("This file couldn't be read."); render(); return; }
+  if(data.length > 850000){ toast("The file is too large (max. about 600 KB). Take a photo of the card instead, or scan it smaller."); render(); return; }
+  const at = new Date().toISOString(), doc = {id:`${id}~${kind}`, empId:id, kind, name:file.name.slice(0, 80), type:file.type, data, at, by:S.me};
+  const x = Object.assign({id, empId:id}, personalOf(id) || {}); x.files = Object.assign({}, x.files || {}, {[kind]:{name:doc.name, type:doc.type, at, size:data.length}}); x.updatedAt = at; x.updatedBy = S.me;
+  await run(async () => { if(S.mode === "db") await withRetry(() => S.db.doc(pdPath(id, kind)).set(doc)); else localPut("personalfiles", doc);
+    await store.put("personal", x); audit("personal_file_uploaded", nm(id), kind); }, `${kind === "ktp" ? "KTP" : "Passport"} uploaded.`);
+}
+async function pdView(id, kind){
+  let d = null;
+  try { d = S.mode === "db" ? (await S.db.doc(pdPath(id, kind)).get()).data() : (S.R.personalfiles || []).find(x => x.id === `${id}~${kind}`); } catch(e){}
+  if(!d?.data){ toast("The file couldn't be loaded."); return; }
+  const bin = atob(d.data.split(",")[1] || ""), u8 = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  if(S.ui.pdUrl) URL.revokeObjectURL(S.ui.pdUrl); S.ui.pdUrl = URL.createObjectURL(new Blob([u8], {type:d.type || "application/octet-stream"}));
+  S.modal = {kind:"pdview", id, file:kind, type:d.type, name:d.name}; renderModal();
+}
+function mPdView(){
+  const m = S.modal, u = S.ui.pdUrl, img = /^image\//.test(m.type || "");
+  return `<div class="md-h"><span class="tile c3">${ic("shield")}</span><h2>${m.file === "ktp" ? "KTP" : "Passport"} · ${esc(nm(m.id))}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b">${img ? `<img src="${esc(u)}" alt="${m.file === "ktp" ? "KTP" : "Passport"} scan" style="max-width:100%;border-radius:10px;display:block;margin:auto">` : `<iframe src="${esc(u)}" title="Document" style="width:100%;height:65vh;border:1px solid var(--line);border-radius:10px"></iframe>`}</div>
+  <div class="md-f"><span style="flex:1"></span><a class="btn" href="${esc(u)}" download="${esc(m.name || m.file)}">${ic("download")}Download</a><button class="btn pri" type="button" data-act="close">Close</button></div>`;
+}
+async function pdFileDel(id, kind){
+  if(!canPersonal(id)) return;
+  if(S.ui.pdDel !== id + kind){ S.ui.pdDel = id + kind; render(); return; } S.ui.pdDel = "";
+  const x = Object.assign({}, personalOf(id) || {id, empId:id}); x.files = Object.assign({}, x.files || {}); delete x.files[kind]; x.updatedAt = new Date().toISOString(); x.updatedBy = S.me;
+  await run(async () => { if(S.mode === "db") await withRetry(() => S.db.doc(pdPath(id, kind)).delete()); else S.R.personalfiles = (S.R.personalfiles || []).filter(f => f.id !== `${id}~${kind}`);
+    await store.put("personal", x); audit("personal_file_removed", nm(id), kind); }, "File removed.");
+}
 function pOverview(e){
   const priv = canSeePrivate(e.id);
   return `${securityCard(e)}${faceCard(e)}<div class="grid two"><section class="card"><div class="card-h"><h2>Employment</h2></div><div class="card-b kv">
-    <div><span>Employee ID</span>${esc(e.empNo)}</div><div><span>Position</span>${esc(e.position)}</div>
+    <div><span>Employee ID</span>${esc(e.empNo)}</div>${e.nickname ? `<div><span>Nickname</span>${esc(e.nickname)}</div>` : ""}<div><span>Position</span>${esc(e.position)}</div>
     <div><span>Direct supervisor</span>${e.supervisorId?`<button class="btn link" type="button" data-act="open-emp" data-id="${e.supervisorId}">${esc(nm(e.supervisorId))}</button>`:"—"}</div>
     <div><span>Join date</span>${fmt(e.joinDate)}</div><div><span>Length of service</span>${tenure(e.joinDate)}</div>
     <div><span>Division</span>${esc(e.division||"—")}</div><div><span>Office</span>${esc(e.office||"—")}</div><div><span>Public holidays</span>${HCAL[holCal(e)]} (${holCal(e)})</div>
@@ -3307,7 +3392,7 @@ function renderBrand(){
 
 /* ---------- employee import ---------- */
 const TPL = [
-  ["empNo","Employee ID",1,"Unique ID, e.g. ONE-0040. Existing IDs update that employee."],["name","Full Name",1,""],["email","Work Email",0,""],["phone","Phone",0,""],
+  ["empNo","Employee ID",1,"Unique ID, e.g. ONE-0040. Existing IDs update that employee."],["name","Full Name",1,""],["nickname","Nickname",0,"What colleagues call them"],["email","Work Email",0,""],["phone","Phone",0,""],
   ["gender","Gender",0,"F or M"],["birthDate","Date of Birth",0,"DD/MM/YYYY"],["position","Position",1,"Job title, e.g. Front Office Staff"],
   ["division","Division",1,"From the Divisions list"],["office","Office",1,"From the Offices list"],["jobLevel","Job Level",1,"From the Job Levels list"],
   ["supervisorNo","Supervisor Employee ID",0,"Employee ID of the direct supervisor"],["hrAdmin","HRD Admin",0,"Yes or No"],["joinDate","Join Date",1,"DD/MM/YYYY"],
@@ -3321,7 +3406,7 @@ const hkey = s => String(s ?? "").toLowerCase().replace(/\*/g,"").replace(/[^a-z
 const canon = (list, v) => list.find(x => x.toLowerCase() === String(v).trim().toLowerCase());
 const dmyStr = s => s ? `${s.slice(8,10)}/${s.slice(5,7)}/${s.slice(0,4)}` : "";
 function tplRow(e){
-  return [e.empNo, e.name, e.email||"", e.phone||"", e.gender||"", dmyStr(e.birthDate), e.position, divOf(e), e.office||"", jobOf(e),
+  return [e.empNo, e.name, e.nickname||"", e.email||"", e.phone||"", e.gender||"", dmyStr(e.birthDate), e.position, divOf(e), e.office||"", jobOf(e),
     e.supervisorId ? emp(e.supervisorId)?.empNo || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), e.status, e.contract?.type || "",
     dmyStr(e.contract?.start), dmyStr(e.contract?.end), LT().annual?.track ? balance(e.id,"annual").avail : "", LT().sick?.track ? balance(e.id,"sick").avail : "", e.attName || "", coCode(e)];
 }
@@ -3330,8 +3415,8 @@ async function downloadEmpTemplate(withData){
   const head = TPL.map(c => c[1] + (c[2] ? " *" : ""));
   const sup = activeE().find(e => ["gm","supervisor"].includes(e.role));
   const rows = withData ? E().map(tplRow) : [
-    ["ONE-0101","Example Person One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Probation","Probation","03/11/2026","01/02/2027","","","Person One"],
-    ["ONE-0102","Example Person Two","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.empNo||"","No","01/06/2024","Active","PKWT","01/06/2026","31/05/2027","10","12","P. Two"]];
+    ["ONE-0101","Example Person One","One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Probation","Probation","03/11/2026","01/02/2027","","","Person One"],
+    ["ONE-0102","Example Person Two","","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.empNo||"","No","01/06/2024","Active","PKWT","01/06/2026","31/05/2027","10","12","P. Two"]];
   const ws = X.utils.aoa_to_sheet([head].concat(rows));
   ws["!cols"] = TPL.map(c => ({wch: Math.max(14, c[1].length + 4)}));
   ws["!freeze"] = {xSplit:2, ySplit:1};
@@ -3371,7 +3456,7 @@ function validateImport(){
   for(const {line, r} of I.rows){
     const o = {line, errors:[], warnings:[]}, str = k => String(g(r,k) ?? "").trim();
     { const cv = str("company"); if(cv){ const co = COS().find(c => [c.code, c.name, c.id].some(x => String(x).toLowerCase() === cv.toLowerCase())); if(co) o.companyId = co.id; else o.errors.push(`Unknown company “${cv}” — use ${COS().map(c => c.code).join(", ")}`); } }
-    o.empNo = str("empNo"); o.name = str("name"); o.email = str("email"); o.phone = str("phone"); o.attName = str("attName"); o.position = str("position"); o.cno = str("cno"); o.supervisorNo = str("supervisorNo");
+    o.empNo = str("empNo"); o.name = str("name"); o.nickname = str("nickname"); o.email = str("email"); o.phone = str("phone"); o.attName = str("attName"); o.position = str("position"); o.cno = str("cno"); o.supervisorNo = str("supervisorNo");
     const key = o.empNo.toUpperCase();
     o.existing = key ? empByNo(key) : null;
     for(const [k,l,req] of TPL) if(req && !str(k) && (!o.existing || k === "empNo")) o.errors.push(`${l} is empty`);
@@ -3435,7 +3520,7 @@ async function runImport(){
   for(const r of rows){
     const supId = r.supervisorNo ? ids.get(r.supervisorNo.toUpperCase()) || null : undefined;
     if(r.action === "new"){
-      const e = {id:ids.get(r.empNo.toUpperCase()), companyId:r.companyId || "", empNo:r.empNo, name:r.name, email:r.email, phone:r.phone, attName:r.attName || "", gender:r.gender, birthDate:r.birthDate||"", position:r.position, division:r.division, office:r.office,
+      const e = {id:ids.get(r.empNo.toUpperCase()), companyId:r.companyId || "", empNo:r.empNo, name:r.name, nickname:r.nickname || "", email:r.email, phone:r.phone, attName:r.attName || "", gender:r.gender, birthDate:r.birthDate||"", position:r.position, division:r.division, office:r.office,
         jobLevel:r.jobLevel, supervisorId:supId || null, joinDate:r.joinDate, status:r.status, exitDate:"", exitReason:"", notes:[], contracts:[], quotaLog:[]};
       e.role = roleFor(e.jobLevel, !!r.hrAdmin);
       const ct = {type:r.ctype, no:r.cno, start:r.cstart, end:r.ctype === "PKWTT" ? null : (r.cend || null)}; e.contract = ct; e.contracts = [ct];
@@ -3445,7 +3530,7 @@ async function runImport(){
       docs.push(e);
     } else {
       const e = clone(r.existing);
-      for(const k of ["companyId","name","email","phone","attName","gender","birthDate","position","division","office","jobLevel","joinDate","status"]) if(r[k]) e[k] = r[k];
+      for(const k of ["companyId","name","nickname","email","phone","attName","gender","birthDate","position","division","office","jobLevel","joinDate","status"]) if(r[k]) e[k] = r[k];
       if(supId !== undefined) e.supervisorId = supId;
       e.role = roleFor(e.jobLevel, r.hrAdmin == null ? e.role === "hrd" : r.hrAdmin);
       if(r.ctype && r.cstart && (r.ctype !== e.contract?.type || r.cstart !== e.contract?.start)){
@@ -3791,7 +3876,7 @@ function mEmp(){
   const f = (n, l, type="text", cls="") => `<label class="f ${cls}"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k,n,base[n]||""))}"></label>`;
   const ctype = dv(k,"ctype","Probation"), cstart = dv(k,"cstart", dv(k,"joinDate",base.joinDate));
   return `<form data-draft="${k}" data-submit="emp" novalidate><div class="md-h"><span class="tile c1">${ic("user")}</span><h2>${fromCand ? `Hire ${esc(fromCand.name)}` : isNew ? "Add employee" : `Edit ${esc(e0.name)}`}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
-  <div class="md-b"><div class="fields">${f("name","Full name","text","full")}
+  <div class="md-b"><div class="fields">${f("name","Full name","text","full")}${f("nickname","Nickname")}
     <label class="f"><span>Company (PT)</span><select name="companyId" data-rerender="1"><option value="">Select company</option>${COS().map(c => `<option value="${c.id}" ${coV===c.id?"selected":""}>${esc(c.name)}</option>`).join("")}</select>${!isNew && e0.companyId && coV !== e0.companyId ? `<small>Moving to another PT keeps the Employee ID — give a new one in Settings → Company → Assign new Employee IDs.</small>` : ""}</label>
     <label class="f"><span>Employee ID</span><input type="text" name="empNo" value="${esc(dv(k,"empNo",base.empNo||""))}" ${isNew && !coV ? `placeholder="Choose the PT first"` : ""}>${isNew ? `<small>Filled in automatically for the chosen PT.</small>` : (e0.formerEmpNos||[]).length ? `<small>Earlier ID: ${esc(e0.formerEmpNos.join(", "))}</small>` : ""}</label>${f("email","Work email","email")}${f("phone","Phone","tel")}${f("attName","Name on attendance machine")}
     <label class="f"><span>Gender</span><select name="gender"><option value="">—</option><option value="F" ${dv(k,"gender",base.gender)==="F"?"selected":""}>Female</option><option value="M" ${dv(k,"gender",base.gender)==="M"?"selected":""}>Male</option></select></label>
@@ -3803,7 +3888,7 @@ function mEmp(){
     ${isHR() ? `<label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="payroll" ${dv(k,"payroll",!!base.payroll)?"checked":""}><span><b>Payroll access</b><br><span class="small muted">Finance: uploads salary data and publishes payslips. Sees salaries, not other confidential HR data.</span></span></label>` : ""}
     ${isAdmin() ? `<label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="hrAdmin" ${dv(k,"hrAdmin",base.role==="hrd")?"checked":""}><span><b>HRD access</b><br><span class="small muted">Manages employees, quotas, recruitment, attendance and HR settings.</span></span></label>`
       : `<div class="f"><span>System access</span><span class="small muted" style="padding-top:8px">${base.role==="hrd" ? "HRD access" : "Standard"} · only Admin can change this</span></div>`}
-    ${f("joinDate","Join date","date")}${f("birthDate","Date of birth","date")}${f("address","Address","text","full")}
+    ${f("joinDate","Join date","date")}${f("birthDate","Date of birth","date")}
     ${(() => { const sh = joinShift(e0, dv(k,"joinDate",base.joinDate)); return sh ? `<label class="chk" style="grid-column:1/-1"><input type="checkbox" name="shiftContract" ${dv(k,"shiftContract",true)?"checked":""}><span>Also move the ${esc(e0.contract.type)} contract: start ${fmt(e0.contract.start)} → <b>${fmt(sh.start)}</b>${sh.end ? `, end ${fmt(e0.contract.end)} → <b>${fmt(sh.end)}</b>` : ""} (the contract started on the old join date)</span></label>` : ""; })()}
     <label class="f"><span>Status</span><select name="status">${["Probation","Active","Resigned"].map(s => `<option ${dv(k,"status",base.status)===s?"selected":""}>${s}</option>`).join("")}</select></label>
     ${dv(k,"status",base.status) === "Resigned" ? `${f("exitDate","Last working day","date")}<label class="f"><span>Exit reason</span><input type="text" name="exitReason" value="${esc(dv(k,"exitReason",base.exitReason||""))}" placeholder="e.g. Resigned, contract ended"></label>` : ""}</div>
@@ -4043,7 +4128,7 @@ async function saveEmp(){
   const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", division:divOf(fromCand), gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Probation", companyId:"", empNo:""};
   if(!e0) base.empNo = nextEmpNo(dv(k,"companyId",""));
   const e = e0 ? clone(e0) : {id:uid("e"), contracts:[], notes:[]};
-  for(const n of ["workMode","companyId","name","empNo","email","phone","gender","position","supervisorId","role","joinDate","birthDate","status","exitDate","exitReason","office","division","jobLevel","attName","address","holCal"]) e[n] = (dv(k,n,base[n]||"")||"").toString().trim();
+  for(const n of ["workMode","companyId","name","empNo","email","phone","gender","position","supervisorId","role","joinDate","birthDate","status","exitDate","exitReason","office","division","jobLevel","attName","nickname","holCal"]) e[n] = (dv(k,n,base[n]||"")||"").toString().trim();
   if(!HCAL[e.holCal]) e.holCal = "ID";
   if(isHR()) e.payroll = !!dv(k,"payroll",!!base.payroll);
   e.role = roleFor(e.jobLevel, isAdmin() ? !!dv(k,"hrAdmin",base.role==="hrd") : base.role === "hrd");
@@ -4354,7 +4439,7 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
@@ -5028,6 +5113,9 @@ document.addEventListener("click", async ev => {
     case "rs-week": { const st = rsState(); for(const e of st.people.filter(canRoster)) st.dds.forEach((d, i) => { if(i < 7) return; const v = st.val(e.id, st.dds[i % 7]); if(v) rsSet(st.key, e.id, d.slice(8,10), v); }); render(); toast("Week 1 repeated — check and Save roster."); return; }
     case "rs-copy": { const st = rsState(); let n = 0; for(const e of st.people.filter(canRoster)) for(const d of st.dds){ const src = addDays(d, -28), v = rosterDoc(e.id, src.slice(0,7))?.days?.[src.slice(8,10)]; if(v){ rsSet(st.key, e.id, d.slice(8,10), v); n++; } }
       render(); toast(n ? `${n} days copied from 4 weeks earlier — check and Save roster.` : "Nothing to copy from last month."); return; }
+    case "pd-edit": S.ui.pdErr = ""; S.modal = {kind:"pd", id}; renderModal(); return;
+    case "pd-view": pdView(id, v); return;
+    case "pd-file-del": pdFileDel(id, v); return;
     case "shift-new": S.ui.shiftErr = ""; S.modal = {kind:"shift", off:v}; renderModal(); return;
     case "shift-edit": S.ui.shiftErr = ""; S.modal = {kind:"shift", id}; renderModal(); return;
     case "shift-del": { const x = shiftById(id); if(!x) return; const used = (S.R.roster || []).some(r => Object.values(r.days || {}).some(d => Object.values(d).includes(id)));
@@ -5132,6 +5220,7 @@ document.addEventListener("change", async ev => {
   if(t.dataset?.ivadd && t.value){ const d = S.drafts[t.dataset.ivadd] = S.drafts[t.dataset.ivadd] || {}; d._ivExtra = (d._ivExtra||[]).concat([t.value]); d["iv:"+t.value] = true; renderModal(); return; }
   if(t.id === "att-div"){ S.ui.attDiv = t.value; render(); return; }
   if(t.dataset.photo){ if(t.files?.[0]) setPhoto(t.dataset.photo, t.files[0]); return; }
+  if(t.dataset.pdfile){ if(t.files?.[0]) pdUpload(t.dataset.id, t.dataset.pdfile, t.files[0]); return; }
   if(t.id === "logo-file"){ if(t.files?.[0]) setLogo(t.files[0]); return; }
   if(t.id === "emp-file"){ if(t.files?.[0]) readEmpFile(t.files[0]); return; }
   if(t.id === "emp-addnew"){ S.ui.empImp.addNew = t.checked; render(); return; }
@@ -5232,6 +5321,7 @@ document.addEventListener("submit", async ev => {
   if(s === "contract") return saveContract();
   if(s === "ctedit") return saveContractEdit();
   if(s === "shift") return saveShift(f.dataset.id);
+  if(s === "pd") return savePersonal(f.dataset.id);
   if(s === "quota") return saveQuota();
   if(s === "ann") return saveAnn();
   if((s === "job" || s === "org") && !isAdmin()) return;
