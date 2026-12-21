@@ -373,7 +373,9 @@ async function notify(to, title, body, view, ref, kind, mail){
   if(mail && kind && emailOn(kind) && S.mode === "db") queueMail(to, Object.assign({subject:title, heading:title, intro:body, cta:{label:"Open in HRM", go:view, ref:ref||""}}, mail));
 }
 const mailQ = []; let mailBusy = false;
-function queueMail(to, m){ const e = emp(to); if(!e?.email || /@example\.com$/i.test(e.email) || e.status === "Resigned") return; mailQ.push([e, m]); if(!mailBusy) drainMail(); }
+/* Settings → Notifications → "Pause all email notifications": nothing is emailed, the bell keeps working (invitations and password emails still go out) */
+const mailPaused = () => !!cfg().mailPaused;
+function queueMail(to, m){ if(mailPaused()) return; const e = emp(to); if(!e?.email || /@example\.com$/i.test(e.email) || e.status === "Resigned") return; mailQ.push([e, m]); if(!mailBusy) drainMail(); }
 async function drainMail(){
   mailBusy = true; let fails = 0, reason = "";
   while(mailQ.length){ const [e, m] = mailQ.shift(); const r = await sendRich(e, m); if(!r.ok){ fails++; reason = r.reason; } }
@@ -409,7 +411,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.28.6", SCHEMA = 2;
+const APP_VERSION = "4.28.7", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1819,7 +1821,7 @@ async function saveTask(){
   const wantEmail = dv(k,"email", !!cfg().email?.onTask), s = emp(sid);
   S.ui.taskErr = ""; S.modal = null; delete S.drafts[k];
   const ok = await run(async () => { await store.put("tasks", t); audit("review_task_assigned", t.title, nm(sid)); await notify(sid, `New review task: ${t.title}`, `Assigned by ${nm(S.me)} · ${members.length} member(s) · due ${fmt(t.due)}`, "reviews", t.id, "review_task"); }, wantEmail ? "Task assigned. Sending email…" : `Task assigned to ${nm(sid)}.`);
-  if(!ok || !wantEmail) return;
+  if(!ok || !wantEmail || mailPaused()) return;
   const res = await sendRich(s, {subject:`Performance review task: ${t.title}`, heading:"You have a performance review to complete",
     intro:`${nm(S.me)} (HRD) assigned you a performance review. Please score each team member and add your feedback before the due date.`,
     rows:[["Task", t.title], ["Period", t.period], ["Team members", members.map(nm).join(", ")], ["Due date", fmt(t.due)]], quote:t.message || "", tone:"info",
@@ -4693,7 +4695,9 @@ function vSettings(){
     body += hoursSettings(ro) + machineSettings(ro) + kioskSettings(ro);
   } else if(tab === "notif"){
     const groups = [...new Set(Object.values(NOTIFY).map(d => d[5]))], noMail = activeE().filter(e => !e.system && (!e.email || /@example\.com$/i.test(e.email)));
-    body = `<div class="card-b stack"><p class="muted">Every event below always appears in the person's notification bell. Tick <b>Email</b> to also send it to their work email — sent by the HRM's mail server, only to employees in the directory, with a button that opens the right page.</p>
+    body = `<div class="card-b stack"><div class="note ${mailPaused() ? "warn" : ""}">${ic(mailPaused() ? "alert" : "mail")}<div style="flex:1"><label class="chk"><input type="checkbox" data-cfg="mailPaused" ${mailPaused() ? "checked" : ""} ${ro ? "disabled" : ""}><span><b>Pause all email notifications</b></span></label>
+        <span class="small muted">${mailPaused() ? "Paused — no notification emails are sent; everything still appears in the bell. Invitations and password emails still go out. Untick to send emails again (changes made while paused are not emailed afterwards)." : "Stops every notification email at once, e.g. while you set up data. The bell keeps working."}</span></div></div>
+      <p class="muted">Every event below always appears in the person's notification bell. Tick <b>Email</b> to also send it to their work email — sent by the HRM's mail server, only to employees in the directory, with a button that opens the right page.</p>
       ${noMail.length ? `<div class="note warn">${ic("alert")}<div><b>${noMail.length} active employee${noMail.length === 1 ? "" : "s"} without a real work email</b> (${esc(noMail.slice(0, 4).map(e => e.name).join(", "))}${noMail.length > 4 ? "…" : ""}) won't receive emails. Add the email on their profile.</div></div>` : `<div class="note">${ic("check")}<div>Every active employee has a work email on file.</div></div>`}
       <label class="chk"><input type="checkbox" data-cfg="autoInvite" ${autoInvite() ? "checked" : ""} ${ro ? "disabled" : ""}><span><b>Send an invitation automatically when an employee is added</b><br><span class="muted small">New employees (added one by one or imported) and changed emails get an email with a link to set their password and sign in. You can also send or resend it from the profile or System → Accounts.</span></span></label>
       <div class="row"><button class="btn" type="button" data-act="mail-test">${ic("mail")}Send a test email to me</button><span class="small muted">${esc(me()?.email || "No email on your profile")}</span></div></div>
