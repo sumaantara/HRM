@@ -3,7 +3,7 @@
 //   action "preview":  one payslip, not stored, not encrypted, marked PREVIEW — returned as base64
 //   action "generate": up to 25 payslips; each PDF is password-protected with the employee's date of birth (DDMMYYYY),
 //                      stored privately at payslips/<employee id>/<period>.pdf and recorded in docs payslips/<employee id>_<period>
-//   action "check":    which employees lack a birth date / address (field names only)
+//   action "check":    which employees lack a birth date (field names only)
 // Birth dates, addresses and phone numbers are read here with the service role — payroll staff never see them.
 import { createClient } from "npm:@supabase/supabase-js@2.117.2";
 import { buildSlip, type Img, type SlipData } from "./slip.ts";
@@ -49,7 +49,8 @@ Deno.serve(async (req) => {
     for (const raw of (body.items as Record<string, unknown>[]).slice(0, 25)) {
       const empId = String(raw?.empId || ""); if (!ID.test(empId)) continue;
       const p = ((await get("private/" + empId))?.data || {}) as Record<string, string>;
-      const f = [!/^\d{4}-\d{2}-\d{2}$/.test(String(p.birthDate || "")) && "birthDate", !p.address && "address"].filter(Boolean) as string[];
+      // only the date of birth matters (PDF password); the address is not printed on the payslip and now lives in Personal Data
+      const f = [!/^\d{4}-\d{2}-\d{2}$/.test(String(p.birthDate || "")) && "birthDate"].filter(Boolean) as string[];
       if (f.length) missing[empId] = f;
     }
     return json(200, { missing });
