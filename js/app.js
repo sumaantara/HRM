@@ -383,7 +383,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.24.1", SCHEMA = 2;
+const APP_VERSION = "4.25.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1874,7 +1874,24 @@ const AP_STATUS = {scheduled:["Scheduled","p-neutral"], draft:["Draft","p-info"]
 const AP_FLOW = ["scheduled","draft","shared","acknowledged","closed"];
 const apBand = s => !s ? null : s >= 4.5 ? ["A","Outstanding","8–10%"] : s >= 3.75 ? ["B","Exceeds expectations","5–7%"] : s >= 3 ? ["C","Meets expectations","3–4%"] : s >= 2 ? ["D","Needs improvement","0% · development plan"] : ["E","Unsatisfactory","0% · PIP"];
 const apKey = a => a.kind === "probation" ? a.stage : a.kind;
-const apItems = a => a.kind === "probation" ? (a.stage === "initial" ? [] : AP_PROB) : AP_KPI;
+/* review templates per division / job level (Settings → Review Templates): config.apTemplates = [{id, name, divisions[], jobLevels[],
+   kpi:[[id,label,weight,hint]] (mid-contract & pre-renewal), prob:[[id,label,1,hint]] (probation mid & final; empty = standard)}].
+   A review uses the template that matches the employee best (division + job level > division > job level), or the one picked on
+   the review; its items are copied into the review (a.items) once the reviewer starts, so later template edits don't change it. */
+const AP_STD = {id:"", name:"Standard", divisions:[], jobLevels:[], kpi:AP_KPI, prob:AP_PROB};
+const AP_TPLS = () => (cfg().apTemplates || []).filter(t => t && t.id);
+const apTplById = id => AP_TPLS().find(t => t.id === id) || null;
+function apTplFor(e){
+  let best = null, bs = -1;
+  for(const t of AP_TPLS()){ const dOk = !(t.divisions || []).length || t.divisions.includes(divOf(e)), jOk = !(t.jobLevels || []).length || t.jobLevels.includes(jobOf(e)); if(!dOk || !jOk) continue;
+    const sc = ((t.divisions || []).length ? 2 : 0) + ((t.jobLevels || []).length ? 1 : 0); if(sc > bs){ best = t; bs = sc; } }
+  return best || AP_STD;
+}
+const apTplOf = (a, pick) => { const id = pick !== undefined ? pick : a.tplId; return (id && apTplById(id)) || apTplFor(emp(a.empId) || {}); };
+const apTplItems = (t, a) => a.kind === "probation" ? ((t.prob || []).length ? t.prob : AP_PROB) : ((t.kpi || []).length ? t.kpi : AP_KPI);
+/* fixed items once started; old reviews shared before templates existed keep the standard lists */
+const apItems = (a, pick) => a.kind === "probation" && a.stage === "initial" ? [] : (pick === undefined && a.items) ? a.items
+  : (pick === undefined && !["scheduled","draft"].includes(a.status)) ? (a.kind === "probation" ? AP_PROB : AP_KPI) : apTplItems(apTplOf(a, pick), a);
 const apTitle = a => a.kind === "probation" ? `Probation review — ${AP_STAGE[a.stage]}` : AP_KIND[a.kind];
 const apAll = () => S.R.appraisals || [];
 const apOf = id => apAll().find(a => a.id === id);
@@ -1999,7 +2016,8 @@ function apPage(){
 /* review form (modal) */
 function mAppr(){
   const a = apOf(S.modal.id); if(!a) return `<div class="md-b">This review isn't available.</div>`;
-  const e = emp(a.empId) || {}, k = "ap-" + a.id, can = apCanEdit(a), items = apItems(a), key = apKey(a), dec = AP_DECISIONS[key] || [];
+  const e = emp(a.empId) || {}, k = "ap-" + a.id, can = apCanEdit(a), key = apKey(a), dec = AP_DECISIONS[key] || [];
+  const tplPick = can && S.drafts[k]?.tplId !== undefined ? S.drafts[k].tplId : undefined, items = apItems(a, tplPick), tplNow = a.items && tplPick === undefined ? {name:a.tplName || "Standard"} : apTplOf(a, tplPick);
   const v = (n, d) => dv(k, n, a[n] ?? d), sc = Object.fromEntries(items.map(([id]) => [id, Number(dv(k, "s:" + id, a.scores?.[id] || 0))]));
   const score = apScore(items, sc), band = apBand(score), att = apAttendance(a), init = a.kind === "probation" && a.stage !== "initial" ? apOf(`${a.empId}-prob-initial`) : null;
   const ro = can ? "" : "disabled", hr = isMgmt() && ["shared","acknowledged"].includes(a.status), mineAck = a.empId === S.me && a.status === "shared";
@@ -2008,6 +2026,7 @@ function mAppr(){
   <div class="md-b stack">${apStepper(a)}
     <div class="kv ap-kv"><div><span>Position</span>${esc(e.position || "—")} · ${esc(jobOf(e))}</div><div><span>Joined</span>${fmt(e.joinDate)}${e.contract?.type ? ` · ${esc(e.contract.type)}${e.contract.end ? ` until ${fmt(e.contract.end)}` : ""}` : ""}</div>
       ${att ? `<div><span>Attendance ${a.kind === "probation" ? "since joining" : "last 6 months"}</span>${att.rate}% · ${att.present} present, ${att.late} late, <b${att.absent ? ` style="color:var(--bad)"` : ""}>${att.absent} absent</b>, ${att.leave} leave, ${att.wfh} WFH</div>` : ""}</div>
+    ${a.kind === "probation" && a.stage === "initial" ? "" : `<div class="row" style="gap:10px;align-items:center"><span class="small muted">Review template</span>${can && (AP_TPLS().length || a.tplId) ? `<select name="tplId" data-rerender="1" style="width:auto" aria-label="Review template"><option value="">Automatic — ${esc(apTplFor(e).name)}</option>${AP_TPLS().map(t => `<option value="${esc(t.id)}" ${(tplPick !== undefined ? tplPick : a.tplId || "") === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>${a.items && tplPick !== undefined && tplPick !== (a.tplId || "") ? `<span class="small" style="color:var(--warn,#b26205)">Scores for items that are not in the new template are dropped.</span>` : ""}` : `<span class="tag">${esc(tplNow.name)}</span>`}</div>`}
     ${a.kind === "probation" && a.stage === "initial" ? `<h3 class="sub">Onboarding activities</h3><div class="ap-acts">${AP_ACTS.map(([id, l]) => `<div class="ap-act"><b>${esc(l)}</b><select name="act:${id}" ${ro}>${AP_ACT_ST.map(([s, sl]) => `<option value="${s}" ${dv(k, "act:" + id, a.acts?.[id]?.st || "todo") === s ? "selected" : ""}>${sl}</option>`).join("")}</select><input type="text" name="actn:${id}" ${ro} placeholder="Note (optional)" value="${esc(dv(k, "actn:" + id, a.acts?.[id]?.note || ""))}"></div>`).join("")}</div>
       ${txt("objectives", "Probation objectives (what success looks like by the final review)", "e.g. Handle 15 client cases independently by week 8; learn the CRM and visa SOP.", "These objectives are shown again in the Mid and Final reviews.")}`
     : `${init?.objectives ? `<div class="note">${ic("info")}<div><b>Probation objectives agreed at the start:</b><br>${esc(init.objectives).replace(/\n/g, "<br>")}</div></div>` : ""}
@@ -2066,7 +2085,7 @@ async function apPdf(id){
   y += 15; d.setDrawColor(...acc); d.setLineWidth(.8); d.line(M, y, W - M, y); y += 9;
   d.setFont("helvetica", "bold"); d.setFontSize(16); d.setTextColor(...ink); d.text(T(apTitle(a)), M, y); y += 6;
   d.setFont("helvetica", "normal"); d.setFontSize(9.5); d.setTextColor(...mute);
-  d.text(T(`Status: ${(AP_STATUS[a.status] || [a.status])[0]}  ·  Due ${fmt(a.due)}${a.sessionDate ? `  ·  Session ${fmt(a.sessionDate)}` : ""}`), M, y); y += 5;
+  d.text(T(`Status: ${(AP_STATUS[a.status] || [a.status])[0]}  ·  Due ${fmt(a.due)}${a.sessionDate ? `  ·  Session ${fmt(a.sessionDate)}` : ""}${!(a.kind === "probation" && a.stage === "initial") ? `  ·  Template: ${a.tplName || (a.items ? "Standard" : apTplOf(a).name)}` : ""}`), M, y); y += 5;
   const tbl = (o) => { d.autoTable(Object.assign({startY:y, margin:{left:M, right:M}, theme:"grid", styles:{font:"helvetica", fontSize:9, cellPadding:2.2, textColor:ink, lineColor:line, lineWidth:.2, valign:"top"},
     headStyles:{fillColor:[241, 243, 248], textColor:ink, fontStyle:"bold"}}, o)); y = d.lastAutoTable.finalY + 6; };
   const head = t => { if(y > 265){ d.addPage(); y = M; } d.setFont("helvetica", "bold"); d.setFontSize(11); d.setTextColor(...acc); d.text(T(t), M, y); y += 2.5; };
@@ -2098,18 +2117,78 @@ async function apPdf(id){
   if(a.status === "closed") para("HR sign-off", `Signed off by ${nm(a.hrBy)} on ${fmt((a.hrAt || "").slice(0, 10))}.\nFinal decision: ${a.hrDecision || a.decision || "-"}${a.kind === "midterm" && a.hrRaise !== undefined && a.hrRaise !== "" ? `\nApproved increase: ${a.hrRaise}%` : ""}${a.hrNote ? `\n${a.hrNote}` : ""}`);
   // signatures
   if(y > 240){ d.addPage(); y = M + 4; } y += 6;
-  const sw = (CW - 12) / 3, sig = [["Reviewer", a.reviewerId ? nm(a.reviewerId) : "", a.sharedAt], ["Employee", e.name, a.ackAt], ["HRD", a.hrBy ? nm(a.hrBy) : "", a.hrAt]];
-  sig.forEach(([role, name, at], i) => { const x = M + i * (sw + 6); d.setFont("helvetica", "normal"); d.setFontSize(9); d.setTextColor(...mute); d.text(role, x, y);
-    d.setDrawColor(...line); d.setLineWidth(.3); d.line(x, y + 20, x + sw, y + 20); d.setTextColor(...ink); d.setFont("helvetica", "bold"); d.text(T(name || " "), x, y + 25);
-    d.setFont("helvetica", "normal"); d.setTextColor(...mute); d.text(at ? `Date: ${fmt(String(at).slice(0, 10))}` : "Date:", x, y + 30); });
+  /* e-paraf: filled in automatically from the HRM record — reviewer when shared, employee when they press "I've received this review"
+     (time set by the database), HRD at sign-off */
+  const sw = (CW - 12) / 3, sig = [["Reviewer", a.reviewerId ? nm(a.reviewerId) : "", a.sharedAt, "Shared in the review session"], ["Employee", e.name, a.ackAt, "Received the review"], ["HRD", a.hrBy ? nm(a.hrBy) : "", a.hrAt, "Signed off"]];
+  const ini = n => String(n || "").trim().split(/\s+/).filter(Boolean).slice(0, 3).map(w => w[0].toUpperCase()).join(".") + ".";
+  const tm = at => { const t = new Date(at); return isNaN(t) ? "" : `${fmt(iso(t))} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
+  sig.forEach(([role, name, at, what], i) => { const x = M + i * (sw + 6); d.setFont("helvetica", "normal"); d.setFontSize(9); d.setTextColor(...mute); d.text(role, x, y);
+    if(at && name){ d.setDrawColor(...acc); d.setLineWidth(.35); d.roundedRect(x, y + 2.5, sw, 16, 1.5, 1.5);
+      d.setFont("times", "bolditalic"); d.setFontSize(17); d.setTextColor(...acc); d.text(T(ini(name)), x + 3, y + 11.5);
+      d.setFont("helvetica", "normal"); d.setFontSize(6.8); d.text(T(what), x + 3, y + 15.2); d.text("e-paraf via HRM", x + sw - 2.5, y + 15.2, {align:"right"}); }
+    d.setDrawColor(...line); d.setLineWidth(.3); d.line(x, y + 20, x + sw, y + 20); d.setTextColor(...ink); d.setFont("helvetica", "bold"); d.setFontSize(9); d.text(T(name || " "), x, y + 25);
+    d.setFont("helvetica", "normal"); d.setTextColor(...mute); d.text(at ? `Date: ${T(tm(at))}` : "Date:", x, y + 30); });
   const n = d.getNumberOfPages();
   for(let i = 1; i <= n; i++){ d.setPage(i); d.setFont("helvetica", "normal"); d.setFontSize(7.5); d.setTextColor(...mute);
     d.text(T(`Confidential - ${C.name || "ONEderland"} HRM · generated ${fmt(today())} by ${nm(S.me)}`), M, 290); d.text(`Page ${i} of ${n}`, W - M, 290, {align:"right"}); }
   const fname = `Review_${(e.name || "employee").replace(/[^A-Za-z0-9]+/g, "_")}_${apTitle(a).replace(/[^A-Za-z0-9]+/g, "_")}_${a.due || today()}.pdf`.replace(/_+/g, "_");
   d.save(fname); audit("review_pdf", `${e.empNo || ""} ${e.name || ""}`, apTitle(a));
 }
+/* ---------- Settings → Review Templates ---------- */
+function apTplSettings(ro){
+  const list = AP_TPLS(), act = activeE().filter(e => !e.system), used = t => act.filter(e => apTplFor(e) === t).length;
+  const chips = (a, none) => (a || []).length ? a.map(x => `<span class="tag">${esc(x)}</span>`).join(" ") : `<span class="muted small">${none}</span>`;
+  const card = (t, std) => `<div class="li" style="flex-wrap:wrap;gap:10px;align-items:flex-start"><div class="grow" style="min-width:240px"><b>${esc(t.name)}</b>${std ? ` <span class="tag">default</span>` : ""}
+      <div class="small" style="margin-top:4px">${std ? `<span class="muted">Used when no other template matches.</span>` : `Division: ${chips(t.divisions, "all")} · Job level: ${chips(t.jobLevels, "all")}`}</div>
+      <div class="small muted" style="margin-top:4px">${(t.kpi || []).length || std ? (std ? AP_KPI : t.kpi).length : AP_KPI.length} KPI items${(t.kpi || []).length || std ? "" : " (standard)"} · ${(t.prob || []).length || std ? (std ? AP_PROB : t.prob).length : AP_PROB.length} probation competencies${(t.prob || []).length || std ? "" : " (standard)"} · ${used(t)} active employee${used(t) === 1 ? "" : "s"}</div></div>
+    ${ro ? "" : `<div class="row" style="gap:6px">${std ? "" : `<button class="btn sm" type="button" data-act="aptpl-edit" data-id="${esc(t.id)}">${ic("edit")}Edit</button>`}<button class="btn sm" type="button" data-act="aptpl-new" data-id="${esc(t.id)}">${ic("plus")}Copy</button>${std ? "" : `<button class="btn sm link" type="button" data-act="aptpl-del" data-id="${esc(t.id)}">${S.ui.aptplDel === t.id ? "Tap again to delete" : "Delete"}</button>`}</div>`}</div>`;
+  return `<div class="card-b"><p class="muted" style="margin:0">Make a review template for each division or role that needs its own KPIs. A review uses the template that fits the employee best — division <b>and</b> job level first, then division, then job level — or <b>Standard</b> if none fits. The reviewer can also pick another template on the review. Once a reviewer starts a review its items are fixed, so editing a template only changes reviews that haven't started.</p></div>
+    <div class="list">${card(AP_STD, true)}${list.map(t => card(t, false)).join("")}</div>
+    ${ro ? "" : `<div class="card-b" style="border-top:1px solid var(--line)"><button class="btn pri" type="button" data-act="aptpl-new" data-id="">${ic("plus")}New template</button></div>`}`;
+}
+function mApTpl(){
+  const W = S.ui.tplEdit; if(!W) return "";
+  const row = (sec, it, i) => `<div class="row" style="gap:6px;align-items:flex-start;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)"><span class="tag" style="margin-top:8px">${i + 1}</span>
+      <input type="text" data-tpl="${sec}.${i}.1" value="${esc(it[1])}" placeholder="${sec === "kpi" ? "e.g. Guest satisfaction score" : "e.g. Product knowledge"}" style="flex:2 1 200px" aria-label="Item name">
+      ${sec === "kpi" ? `<label class="row" style="gap:4px;flex:0 0 auto"><input type="number" data-tpl="${sec}.${i}.2" value="${Number(it[2]) || 0}" min="0" max="100" style="width:72px" aria-label="Weight"><span class="small muted">%</span></label>` : ""}
+      <input type="text" data-tpl="${sec}.${i}.3" value="${esc(it[3] || "")}" placeholder="What good looks like (shown to the reviewer)" style="flex:3 1 260px" aria-label="Description">
+      <button class="ib plain" type="button" data-act="aptpl-row-del" data-v="${sec}.${i}" aria-label="Remove item">${ic("trash")}</button></div>`;
+  const sum = W.kpi.reduce((s, x) => s + (Number(x[2]) || 0), 0);
+  const box = (name, list, cur) => `<div class="row" style="gap:10px;flex-wrap:wrap">${list.map(x => `<label class="chk"><input type="checkbox" data-tplset="${name}" value="${esc(x)}" ${cur.includes(x) ? "checked" : ""}><span>${esc(x)}</span></label>`).join("") || `<span class="muted small">None set up yet</span>`}</div>`;
+  return `<div class="md-h"><span class="tile c4">${ic("star")}</span><h2>${W.isNew ? "New review template" : "Edit review template"}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b stack"><label class="f"><span>Template name</span><input type="text" data-tpl="name" value="${esc(W.name)}" placeholder="e.g. Hospitality — Front Office"></label>
+    <div><h3 class="sub">Used for division</h3><p class="small muted" style="margin:0 0 6px">Leave all unticked to use it for every division.</p>${box("divisions", cfg().divisions || [], W.divisions)}</div>
+    <div><h3 class="sub">Used for job level</h3><p class="small muted" style="margin:0 0 6px">Leave all unticked to use it for every job level.</p>${box("jobLevels", JOBS().map(j => j.name), W.jobLevels)}</div>
+    <div><h3 class="sub">KPI scorecard <span class="small muted" style="font-weight:400">· mid-contract & pre-renewal reviews</span></h3>${W.kpi.map((it, i) => row("kpi", it, i)).join("")}
+      <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:8px"><button class="btn sm" type="button" data-act="aptpl-row-add" data-v="kpi">${ic("plus")}Add KPI</button><span class="small ${sum === 100 ? "muted" : ""}" style="${sum === 100 ? "" : "color:var(--warn,#b26205)"}">Total weight ${sum}%${sum === 100 ? "" : " — should be 100%"}</span></div></div>
+    <div><h3 class="sub">Probation competencies <span class="small muted" style="font-weight:400">· probation mid & final reviews, all count the same</span></h3>${W.prob.map((it, i) => row("prob", it, i)).join("") || `<p class="small muted">No own competencies — the standard ones are used.</p>`}
+      <div style="border-top:1px solid var(--line);padding-top:8px"><button class="btn sm" type="button" data-act="aptpl-row-add" data-v="prob">${ic("plus")}Add competency</button></div></div>
+    ${S.ui.tplErr ? `<ul class="errs"><li>${esc(S.ui.tplErr)}</li></ul>` : ""}</div>
+  <div class="md-f"><span style="flex:1"></span><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="button" data-act="aptpl-save">Save template</button></div>`;
+}
+function apTplOpen(id, copy){
+  const src = id ? apTplById(id) : null, base = copy ? (src || AP_STD) : src;
+  const mk = list => (list || []).map(x => [x[0], x[1], x[2], x[3] || ""]);
+  S.ui.tplEdit = {id:copy ? uid("tp") : base.id, isNew:!!copy, name:copy ? (src ? `${src.name} (copy)` : "") : base.name, divisions:copy ? [] : [...(base.divisions || [])], jobLevels:copy ? [] : [...(base.jobLevels || [])],
+    kpi:mk((base.kpi || []).length ? base.kpi : AP_KPI), prob:mk((base.prob || []).length ? base.prob : AP_PROB)};
+  S.ui.tplErr = ""; S.modal = {kind:"aptpl", id:S.ui.tplEdit.id}; renderModal();
+}
+async function apTplSave(){
+  const W = S.ui.tplEdit; if(!W || !isHR()) return;
+  const clean = (list, kpi) => list.map(x => [x[0] || uid("k"), String(x[1] || "").trim().slice(0, 120), kpi ? Math.max(0, Math.min(100, Number(x[2]) || 0)) : 1, String(x[3] || "").trim().slice(0, 300)]).filter(x => x[1]);
+  const t = {id:W.id, name:String(W.name || "").trim().slice(0, 80), divisions:W.divisions, jobLevels:W.jobLevels, kpi:clean(W.kpi, true), prob:clean(W.prob, false)};
+  const err = !t.name ? "Give the template a name." : AP_TPLS().some(o => o.id !== t.id && o.name.toLowerCase() === t.name.toLowerCase()) ? "Another template already has this name."
+    : !t.kpi.length ? "Add at least one KPI." : t.kpi.reduce((s, x) => s + x[2], 0) !== 100 ? "The KPI weights must add up to 100%." : null;
+  if(err){ S.ui.tplErr = err; renderModal(); return; }
+  /* the same item names keep the same ids, so a template edit doesn't lose scores in reviews that are still in draft */
+  const same = AP_TPLS().find(o => o.id === t.id);
+  if(same) for(const sec of ["kpi","prob"]) for(const x of t[sec]){ const o = (same[sec] || []).find(y => y[1] === x[1]); if(o) x[0] = o[0]; }
+  const list = AP_TPLS().filter(o => o.id !== t.id).concat([t]); S.modal = null; S.ui.tplEdit = null; renderModal();
+  await setCfg("apTemplates", list);
+}
 function apCollect(a){
-  const k = "ap-" + a.id, g = (n, d) => dv(k, n, a[n] ?? d), items = apItems(a), x = clone(a);
+  const k = "ap-" + a.id, g = (n, d) => dv(k, n, a[n] ?? d), pick = S.drafts[k]?.tplId, x = clone(a), items = apItems(a, pick);
+  if(!(a.kind === "probation" && a.stage === "initial")){ const t = pick !== undefined || !a.items ? apTplOf(a, pick) : null; if(t){ x.tplId = pick !== undefined ? pick : (a.tplId || ""); x.tplName = t.name; } x.items = clone(items); }
   if(a.kind === "probation" && a.stage === "initial"){ x.acts = Object.fromEntries(AP_ACTS.map(([id]) => [id, {st:dv(k, "act:" + id, a.acts?.[id]?.st || "todo"), note:(dv(k, "actn:" + id, a.acts?.[id]?.note || "") || "").trim().slice(0, 300)}])); x.objectives = String(g("objectives", "")).trim().slice(0, 3000); }
   else {
     x.scores = Object.fromEntries(items.map(([id]) => [id, Number(dv(k, "s:" + id, a.scores?.[id] || 0)) || 0]));
@@ -2128,7 +2207,7 @@ async function apSave(id, share){
   const x = apCollect(a), by = S.realEmpId || S.me, now = x.updatedAt;
   if(share){
     const miss = a.kind === "probation" && a.stage === "initial" ? (!x.objectives ? "Write the probation objectives." : null)
-      : apItems(a).some(([k]) => !x.scores[k]) ? "Score every item (1–5)." : !x.strengths || !x.improvements ? "Write the strengths and areas to improve." : null;
+      : (x.items || apItems(a)).some(([k]) => !x.scores[k]) ? "Score every item (1–5)." : !x.strengths || !x.improvements ? "Write the strengths and areas to improve." : null;
     const err = miss || (!x.decision ? "Choose the recommendation." : !x.sessionDate ? "Enter the session date — share it during or right after the meeting." : x.sessionDate > today() ? "The session date can't be in the future." : null);
     if(err){ S.ui.apErr = err; renderModal(); return; }
     x.status = "shared"; x.sharedAt = now; x.history.push({at:now, by, action:"shared in session", note:`Session ${x.sessionDate}${x.decision ? " · " + x.decision : ""}`});
@@ -2189,7 +2268,7 @@ async function apCancel(id){
   await run(async () => { await store.put("appraisals", x); audit("review_cancelled", nm(a.empId), apTitle(a)); }, "Review cancelled."); S.modal = null; renderModal(); render();
 }
 function apLiveScore(k){
-  const a = apOf(k.slice(3)); if(!a) return; const items = apItems(a), sc = Object.fromEntries(items.map(([id]) => [id, Number(dv(k, "s:" + id, a.scores?.[id] || 0))]));
+  const a = apOf(k.slice(3)); if(!a) return; const items = apItems(a, S.drafts[k]?.tplId), sc = Object.fromEntries(items.map(([id]) => [id, Number(dv(k, "s:" + id, a.scores?.[id] || 0))]));
   const s = apScore(items, sc), b = apBand(s), el = document.getElementById("ap-score"), bl = document.getElementById("ap-band");
   if(el) el.textContent = s ? s.toFixed(2) : "—"; if(bl) bl.innerHTML = b ? `<span class="pill p-info">${b[0]} · ${esc(b[1])}</span>` : "";
 }
@@ -4299,7 +4378,7 @@ async function saveRem(){
 
 /* ---------- settings ---------- */
 function vSettings(){
-  const tabs = [["types","Leave Types","hr"],["rules","Leave & Contract Rules","hr"],["holidays","Holidays","hr"],["attendance","Attendance","hr"],["criteria","Review Criteria","hr"],
+  const tabs = [["types","Leave Types","hr"],["rules","Leave & Contract Rules","hr"],["holidays","Holidays","hr"],["attendance","Attendance","hr"],["aptpl","Review Templates","hr"],["criteria","Review Criteria","hr"],
     ["flows","Approval Flows","admin"],["org","Organization","admin"],["company","Company","admin"],["notif","Notifications","hr"]];
   if(!tabs.some(t => t[0] === S.ui.stab)) S.ui.stab = "types";
   const tab = S.ui.stab, owner = tabs.find(t => t[0] === tab)[2], ro = owner === "admin" ? !isAdmin() : !isHR(), roS = !isAdmin(), roQ = !isHR();
@@ -4403,6 +4482,7 @@ function vSettings(){
       ${Object.entries(NOTIFY).filter(([, d]) => d[5] === g).map(([k, d]) => `<tr><td data-l="Event"><span class="nt-ev"><span class="tile c${d[3]}">${ic(d[2])}</span><b>${esc(d[0])}</b></span></td>
         <td data-l="Sent to" class="muted">${esc(d[1])}</td><td data-l="In-app" class="c">${ic("check")}</td>
         <td data-l="Email" class="c"><label class="sw"><input type="checkbox" data-cfg="notify.${k}" ${emailOn(k) ? "checked" : ""} ${ro ? "disabled" : ""} aria-label="Email for ${esc(d[0])}"><span></span></label></td></tr>`).join("")}</tbody></table></div>`).join("")}`;
+  } else if(tab === "aptpl"){ body = apTplSettings(ro);
   } else {
     const cr = cfg().criteria || [];
     body = `<div class="card-b"><p class="muted">Supervisors score each criterion from 1 to 5. Changing criteria affects new reviews only.</p></div>
@@ -4456,7 +4536,7 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, aptpl:mApTpl, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
@@ -5130,6 +5210,12 @@ document.addEventListener("click", async ev => {
     case "rs-week": { const st = rsState(); for(const e of st.people.filter(canRoster)) st.dds.forEach((d, i) => { if(i < 7) return; const v = st.val(e.id, st.dds[i % 7]); if(v) rsSet(st.key, e.id, d.slice(8,10), v); }); render(); toast("Week 1 repeated — check and Save roster."); return; }
     case "rs-copy": { const st = rsState(); let n = 0; for(const e of st.people.filter(canRoster)) for(const d of st.dds){ const src = addDays(d, -28), v = rosterDoc(e.id, src.slice(0,7))?.days?.[src.slice(8,10)]; if(v){ rsSet(st.key, e.id, d.slice(8,10), v); n++; } }
       render(); toast(n ? `${n} days copied from 4 weeks earlier — check and Save roster.` : "Nothing to copy from last month."); return; }
+    case "aptpl-new": apTplOpen(id, true); return;
+    case "aptpl-edit": apTplOpen(id, false); return;
+    case "aptpl-del": if(S.ui.aptplDel !== id){ S.ui.aptplDel = id; render(); return; } S.ui.aptplDel = ""; await setCfg("apTemplates", AP_TPLS().filter(t => t.id !== id)); return;
+    case "aptpl-row-add": { const W = S.ui.tplEdit; if(!W) return; W[v].push([uid("k"), "", v === "kpi" ? 0 : 1, ""]); renderModal(); return; }
+    case "aptpl-row-del": { const W = S.ui.tplEdit, [sec, i] = v.split("."); if(!W) return; W[sec].splice(Number(i), 1); renderModal(); return; }
+    case "aptpl-save": apTplSave(); return;
     case "pd-edit": S.ui.pdErr = ""; S.modal = {kind:"pd", id}; renderModal(); return;
     case "pd-view": pdView(id, v); return;
     case "pd-file-del": pdFileDel(id, v); return;
@@ -5210,6 +5296,8 @@ document.addEventListener("input", ev => {
   if(t.id === "dq"){ S.ui.dq = t.value; render(); return; }
   if(t.id === "aud-q"){ S.ui.audit.q = t.value; render(); return; }
   if(t.id === "restore-confirm"){ S.ui.restore.confirm = t.value.trim(); return; }
+  if(t.dataset?.tpl !== undefined && S.ui.tplEdit){ const W = S.ui.tplEdit, [a, i, j] = t.dataset.tpl.split("."); if(i === undefined) W[a] = t.value; else W[a][Number(i)][Number(j)] = j === "2" ? Number(t.value) || 0 : t.value;
+    if(j === "2"){ const sum = W.kpi.reduce((s, x) => s + (Number(x[2]) || 0), 0), el = [...document.querySelectorAll("#modal .small")].find(x => /^Total weight/.test(x.textContent)); if(el){ el.textContent = `Total weight ${sum}%${sum === 100 ? "" : " — should be 100%"}`; el.style.color = sum === 100 ? "" : "var(--warn,#b26205)"; } } return; }
   if(t.dataset?.doc !== undefined){ const f = t.closest("form[data-draft]"), d = f && S.drafts[f.dataset.draft]; if(d?._docs?.[t.dataset.doc]) d._docs[t.dataset.doc][t.dataset.f] = t.value; return; }
   const f = syncDraft(t); if(!f) return;
   if(f.dataset.draft === "task" && (t.name === "title" || t.name === "period")) S.drafts.task[t.name === "title" ? "_tEdited" : "_pEdited"] = true;
@@ -5271,6 +5359,7 @@ document.addEventListener("change", async ev => {
     return updateJobs(JOBS().map(j => j.name === old ? Object.assign({}, j, {name:nv}) : j), e => e.jobLevel === old ? Object.assign(clone(e), {jobLevel:nv}) : null, `Renamed to “${nv}”.`); }
   if(t.dataset.jobacc !== undefined){ const name = t.dataset.jobacc, list = JOBS().map(j => j.name === name ? Object.assign({}, j, {access:t.value}) : j); S.config = Object.assign(clone(cfg()), {jobLevels:list});
     return updateJobs(list, e => { if(e.jobLevel !== name || e.role === "hrd") return null; const r = roleFor(name, false); return r !== e.role ? Object.assign(clone(e), {role:r}) : null; }, `Access for ${name} updated.`); }
+  if(t.dataset.tplset && S.ui.tplEdit){ const W = S.ui.tplEdit, k = t.dataset.tplset; W[k] = t.checked ? [...new Set(W[k].concat([t.value]))] : W[k].filter(x => x !== t.value); return; }
   if(t.dataset.offwd !== undefined){ const o = t.dataset.offwd, w = Number(t.dataset.w), cur = offSched(o).workdays || sched().workdays || [];
     await setCfg(`officeHours.${o}.workdays`, t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.dataset.wd){ const w = Number(t.dataset.wd), cur = sched().workdays || []; await setCfg("schedule.workdays", t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }

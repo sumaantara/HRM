@@ -93,7 +93,7 @@ Every record is a JSON document addressed by a path `collection/id`. Main collec
 | `personal` | `personal/e10` | Personal Data tab: marital status, place of birth, mother's name, blood type, religion, personal email, registered + current address, KTP / passport no., emergency contact, last education, `files` (meta of the scans). **HR and the employee only** — not supervisors, GM or Finance (`0013_personal_data.sql`, `hrm_personal_own`) |
 | `personalfiles` | `personalfiles/e10~ktp` | the KTP / passport scan as a data URL (≤ ~600 KB); not subscribed, loaded on View. Same access as `personal` |
 | `ivfb` | `ivfb/<user id>` | each interviewer's own approve/reject + comment per candidate; HR copies them into `candidate.feedback` (`0011_interviews.sql`) |
-| `reviews`, `appraisals` | | performance |
+| `reviews`, `appraisals` | | performance. Appraisal KPIs come from `config.apTemplates` (per division / job level, see `apTplFor`); once started a review keeps its own copy in `items` + `tplId`/`tplName`. The PDF prints an e-paraf (initials + time) for reviewer (`sharedAt`), employee (`ackAt`, set by `hrm_appraisal_ack`) and HRD (`hrAt`) |
 
 **Companies (PT).** `config.companies` lists the PTs of ONEderland Enterprise (`id`, `code`, `name`, `logo`, `address`, `npwp`). `employee.companyId` points to one; Employee IDs are `<code>-0001` per PT and earlier IDs stay in `employee.formerEmpNos` (use `empByNo()` to look an ID up). `announcement.companies` = `[]` for everyone or a list of PT ids. Per-PT payslip letterhead/stamp/company name live in `payruns/settings.co[<id>]`.
 
