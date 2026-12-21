@@ -327,6 +327,7 @@ const NOTIFY = {
   appraisal_ack:     ["Review acknowledged / waiting sign-off", "Reviewer and HRD", "check", 4, false, "Performance"],
   appraisal_closed:  ["Review signed off by HR", "Employee and reviewer", "shield", 5, true, "Performance"],
   empno_changed:     ["Employee ID changed", "Employee", "user", 5, true, "Company"],
+  roster_changed:    ["Shift schedule updated", "Employee", "cal", 3, false, "Company"],
   interview_assigned:["Candidate interview assigned", "Interviewer (manager / supervisor)", "brief", 5, true, "Recruitment"],
   interview_feedback:["Interview result from the interviewer", "HRD", "brief", 5, true, "Recruitment"],
 };
@@ -380,7 +381,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.20.0", SCHEMA = 2;
+const APP_VERSION = "4.21.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -403,7 +404,7 @@ const DB_RULES = [
   {path:"rd", read:"admin", write:"admin"}, {path:"rd/{self}", read:"interact", write:"interact"},
   {path:"sub", read:"admin", write:"admin"}, {path:"sub/{self}", read:"interact", write:"interact"},
   {path:"ivfb", read:"admin", write:"admin"}, {path:"ivfb/{self}", read:"interact", write:"interact"},
-  {path:"roster", read:"interact", write:"admin"},
+  {path:"roster", read:"interact", write:"interact"},
   {path:"pv", read:"admin", write:"admin"}, {path:"pv/{self}", read:"interact", write:"admin"},
   {path:"audit", read:"admin", write:"owner"}, {path:"audit/{self}", read:"interact", write:"interact"}
 ];
@@ -876,7 +877,8 @@ function navItems(){
   g.push(["Time Off & WFH", time]);
   if(myIv().length) g.push(["Recruitment", [["interviews","Interviews","brief",myIvPending().length]]]);
   if(isPayroll()) g.push(["Finance", [["payroll","Payroll","doc"]]]);
-  g.push(["Me", [["profile","My Profile","user"]].concat(!isMgmt() && (usesShift(me()) || (isLead() && teamAll(S.me).some(usesShift))) ? [["roster","My Schedule","cal"]] : []).concat([["payslips","My Payslips","file"]])]);
+  if(!isMgmt() && isLead() && teamAll(S.me).some(usesShift)) g.find(x => x[0] === "My Team")?.[1].push(["roster","Shift Roster","cal"]);
+  g.push(["Me", [["profile","My Profile","user"]].concat(!isMgmt() && usesShift(me()) && !(isLead() && teamAll(S.me).some(usesShift)) ? [["roster","My Schedule","cal"]] : []).concat([["payslips","My Payslips","file"]])]);
   const adm = []; if(isMgmt()) adm.push(["settings","Settings","cog"]); if(realAdmin()) adm.push(["system","System","shield"]); if(adm.length) g.push(["Administration", adm]);
   return g;
 }
@@ -2128,9 +2130,12 @@ const usesShift = e => !!e && typeof e === "object" && (e.workMode ? e.workMode 
 const schedFor = e => { const cs = coSched(coOf(e)); return cs.mode === "office" && cs.start ? Object.assign(sched(), {start:cs.start, end:cs.end || sched().end, grace:cs.grace ?? sched().grace, breakMin:cs.breakMin ?? sched().breakMin, workdays:cs.workdays || sched().workdays}) : sched(); };
 const SHIFTS = coId => (cfg().shifts || []).filter(x => x && x.id && !x.archived && (!coId || x.coId === coId));
 const shiftById = id => (cfg().shifts || []).find(x => x.id === id) || null;
-const rosterDoc = (coId, ym) => (S.R.roster || []).find(r => r.id === `${coId}_${ym}`);
+/* one roster document per employee per month: roster/<empId>_<YYYY-MM> → days[DD] = shift id | "off" (HR, or the person's
+   supervisors and managers up the line, may write it — 0012_roster_leads.sql) */
+const rosterDoc = (eid, ym) => (S.R.roster || []).find(r => r.id === `${eid}_${ym}`);
+const canRoster = e => !!e && (isHR() || (isLead() && e.id !== S.me && teamAll(S.me).some(x => x.id === e.id)));
 /* undefined = not a shift worker · null = no roster for that day yet · "off" · the shift */
-function rosterOf(e, s){ if(!usesShift(e)) return undefined; const v = rosterDoc(e.companyId, s.slice(0,7))?.days?.[e.id]?.[s.slice(8,10)]; return v === "off" ? "off" : v ? shiftById(v) : null; }
+function rosterOf(e, s){ if(!usesShift(e)) return undefined; const v = rosterDoc(e.id, s.slice(0,7))?.days?.[s.slice(8,10)]; return v === "off" ? "off" : v ? shiftById(v) : null; }
 const shiftSpan = sh => { const a = toMin(sh.start), b = toMin(sh.end); return [a, b <= a ? b + 1440 : b]; };
 const shiftLabel = sh => sh ? `${sh.code} · ${sh.start}–${sh.end}` : "";
 const SH_COLORS = ["#2f6fed","#f08c00","#7048e8","#0ca678","#e64980","#1098ad","#5c7cfa","#a61e4d"];
@@ -3854,24 +3859,26 @@ async function renumGo(){
 /* ---------- Shift Roster page: HR plans, everyone sees their own (leads: their team) ---------- */
 const shiftCos = () => COS().filter(co => coSched(co).mode === "shift" || E().some(e => e.companyId === co.id && e.workMode === "shift"));
 function rsState(){
-  const cos = shiftCos(), m = me(), mine = cos.find(c => c.id === m?.companyId);
+  const m = me(), team = isHR() ? null : new Set([m?.id].concat(isLead() ? teamAll(m.id).map(x => x.id) : []));
+  const cos = shiftCos().filter(co => isHR() || E().some(e => e.companyId === co.id && team.has(e.id) && usesShift(e))), mine = cos.find(c => c.id === m?.companyId);
   const coId = cos.some(c => c.id === S.ui.rsCo) ? S.ui.rsCo : (mine || cos[0])?.id, ym = S.ui.rsYm || today().slice(0, 7);
   const last = addDays(iso(new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 1)), -1), dds = []; for(let d = `${ym}-01`; d <= last; d = addDays(d, 1)) dds.push(d);
   let people = E().filter(e => e.companyId === coId && usesShift(e) && e.status !== "Resigned" && (!e.joinDate || e.joinDate <= last) && (!S.ui.rsOff || e.office === S.ui.rsOff));
-  if(!isHR()){ const team = new Set([m?.id].concat(isLead() ? teamAll(m.id).map(x => x.id) : [])); people = people.filter(e => team.has(e.id)); }
+  if(team) people = people.filter(e => team.has(e.id));
   people.sort((a,b) => (a.dept||"").localeCompare(b.dept||"") || a.name.localeCompare(b.name));
-  const key = `${coId}_${ym}`, doc = rosterDoc(coId, ym), ed = (S.ui.rsEdit || {})[key] || {};
-  const val = (eid, d) => { const dd = d.slice(8,10), x = ed[eid]?.[dd]; return x !== undefined ? x : (doc?.days?.[eid]?.[dd] || ""); };
-  return {cos, coId, ym, dds, people, key, doc, ed, val, changes:Object.values(ed).reduce((n, o) => n + Object.keys(o).length, 0)};
+  const key = `${coId}_${ym}`, ed = (S.ui.rsEdit || {})[key] || {};
+  const val = (eid, d) => { const dd = d.slice(8,10), x = ed[eid]?.[dd]; return x !== undefined ? x : (rosterDoc(eid, ym)?.days?.[dd] || ""); };
+  const lastSaved = people.map(e => rosterDoc(e.id, ym)).filter(Boolean).sort((a,b) => (b.updatedAt||"").localeCompare(a.updatedAt||""))[0] || null;
+  return {cos, coId, ym, dds, people, key, doc:lastSaved, ed, val, edit:people.some(canRoster), changes:Object.values(ed).reduce((n, o) => n + Object.keys(o).length, 0)};
 }
 const rsCell = v => v === "off" ? `<span class="shc off">OFF</span>` : v ? shiftChip(shiftById(v)) || `<span class="shc">?</span>` : "";
 function vRoster(){
-  const st = rsState(), edit = isHR(); if(!st.coId) return `<div class="page-h"><div><h1>Shift Roster</h1></div></div><section class="card"><div class="empty"><b>No PT works in shifts yet</b>${isHR() ? "Set a PT to “Shifts (roster)” in Settings → Attendance → Working hours per company, and add its shifts." : ""}</div></section>`;
+  const st = rsState(), edit = st.edit; if(!st.coId) return `<div class="page-h"><div><h1>Shift Roster</h1></div></div><section class="card"><div class="empty"><b>No PT works in shifts yet</b>${isHR() ? "Set a PT to “Shifts (roster)” in Settings → Attendance → Working hours per company, and add its shifts." : ""}</div></section>`;
   const co = coById(st.coId), shifts = SHIFTS(st.coId), paint = S.ui.rsPaint ?? (shifts[0]?.id || "off"), hol = holMap(st.people[0] || null);
   const offices = [...new Set(E().filter(e => e.companyId === st.coId && usesShift(e)).map(e => e.office).filter(Boolean))];
-  const head = `<div class="page-h"><div><h1>${edit ? "Shift Roster" : "My Schedule"}</h1><p>${edit ? `Plan who works which shift each day. Pick a shift below, then click or drag over the cells. Late arrival, overtime and leave days are counted from this roster; public holidays are normal working days unless the roster says OFF.` : `Your shifts${isLead() ? " and your team's" : ""} as planned by HR.`}</p></div>
-    ${edit ? `<div class="row"><button class="btn" type="button" data-act="rs-export">${ic("download")}Excel</button><label class="btn">${ic("upload")}Import<input type="file" accept=".xlsx,.xls,.csv" id="rs-import" hidden></label></div>` : ""}</div>`;
-  const bar = `<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">${st.cos.length > 1 && edit ? `<select id="rs-co" style="width:auto">${st.cos.map(c => `<option value="${c.id}" ${c.id===st.coId?"selected":""}>${esc(c.code)} · ${esc(c.name)}</option>`).join("")}</select>` : `<span class="tag">${esc(co.name)}</span>`}
+  const head = `<div class="page-h"><div><h1>${edit ? "Shift Roster" : "My Schedule"}</h1><p>${edit ? `${isHR() ? "" : "Plan your team's shifts — HR and the employees see them right away. "}Plan who works which shift each day. Pick a shift below, then click or drag over the cells. Late arrival, overtime and leave days are counted from this roster; public holidays are normal working days unless the roster says OFF.` : `Your shifts${isLead() ? " and your team's" : ""} as planned by HR.`}</p></div>
+    ${edit || isHR() ? `<div class="row"><button class="btn" type="button" data-act="rs-export">${ic("download")}Excel</button><label class="btn">${ic("upload")}Import<input type="file" accept=".xlsx,.xls,.csv" id="rs-import" hidden></label></div>` : ""}</div>`;
+  const bar = `<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">${st.cos.length > 1 ? `<select id="rs-co" style="width:auto">${st.cos.map(c => `<option value="${c.id}" ${c.id===st.coId?"selected":""}>${esc(c.code)} · ${esc(c.name)}</option>`).join("")}</select>` : `<span class="tag">${esc(co.name)}</span>`}
     ${monthNav(st.ym, "rs-month")}${offices.length > 1 ? `<select id="rs-off" style="width:auto"><option value="">All offices</option>${offices.map(o => `<option ${S.ui.rsOff===o?"selected":""}>${esc(o)}</option>`).join("")}</select>` : ""}
     <span class="small muted">${shifts.map(x => `${shiftChip(x)} ${esc(x.start)}–${esc(x.end)}`).join(" &nbsp; ")}</span></div>`;
   const tools = edit ? `<div class="row rs-pal" style="gap:8px;flex-wrap:wrap;align-items:center"><span class="small muted">Paint:</span>
@@ -3882,7 +3889,7 @@ function vRoster(){
     ${!shifts.length ? `<div class="note warn">${ic("alert")}<div>No shifts defined for ${esc(co.code)} yet — add them in Settings → Attendance → Working hours per company.</div></div>` : ""}` : "";
   const dow = d => DOWL[parse(d).getDay()].slice(0, 2);
   const grid = st.people.length ? `<div class="tw rs-wrap"><table class="t rs"><thead><tr><th class="rs-n">Employee</th>${st.dds.map(d => `<th class="${hol[d] ? "rs-hol" : ""} ${[0,6].includes(parse(d).getDay()) ? "rs-we" : ""}" title="${esc(hol[d] || "")}">${Number(d.slice(8))}<span>${dow(d)}</span></th>`).join("")}<th class="r">Shifts</th></tr></thead><tbody>
-      ${st.people.map(e => `<tr><td class="rs-n"><b>${esc(e.name)}</b><span class="small muted">${esc(e.empNo)}${e.dept ? " · " + esc(e.dept) : ""}</span></td>${st.dds.map(d => `<td class="rsc ${edit ? "ed" : ""} ${d === today() ? "rs-today" : ""}" ${edit ? `data-rsc="${e.id}|${d.slice(8,10)}"` : ""}>${rsCell(st.val(e.id, d))}</td>`).join("")}
+      ${st.people.map(e => `<tr><td class="rs-n"><b>${esc(e.name)}</b><span class="small muted">${esc(e.empNo)}${e.dept ? " · " + esc(e.dept) : ""}</span></td>${st.dds.map(d => `<td class="rsc ${canRoster(e) ? "ed" : ""} ${d === today() ? "rs-today" : ""}" ${canRoster(e) ? `data-rsc="${e.id}|${d.slice(8,10)}"` : ""}>${rsCell(st.val(e.id, d))}</td>`).join("")}
         <td class="r num">${st.dds.filter(d => { const v = st.val(e.id, d); return v && v !== "off"; }).length}</td></tr>`).join("")}
       <tr class="rs-sum"><td class="rs-n small muted">On duty</td>${st.dds.map(d => `<td class="small">${shifts.map(x => { const n = st.people.filter(e => st.val(e.id, d) === x.id).length; return n ? `<div style="color:${esc(x.color)}">${esc(x.code)}${n}</div>` : ""; }).join("")}</td>`).join("")}<td></td></tr>
     </tbody></table></div>` : `<div class="empty">${edit ? `Nobody in ${esc(co.name)} works in shifts yet.` : "You're not on a shift roster."}</div>`;
@@ -3890,11 +3897,17 @@ function vRoster(){
 }
 function rsSet(key, eid, dd, v){ S.ui.rsEdit = S.ui.rsEdit || {}; const ed = S.ui.rsEdit[key] = S.ui.rsEdit[key] || {}; (ed[eid] = ed[eid] || {})[dd] = v; }
 async function rsSave(){
-  const st = rsState(); if(!isHR() || !st.changes) return;
-  const doc = clone(st.doc || {id:st.key, coId:st.coId, month:st.ym, days:{}}); doc.days = doc.days || {};
-  for(const [eid, o] of Object.entries(st.ed)) for(const [dd, v] of Object.entries(o)){ doc.days[eid] = doc.days[eid] || {}; if(v) doc.days[eid][dd] = v; else delete doc.days[eid][dd]; }
-  doc.updatedAt = new Date().toISOString(); doc.updatedBy = S.me;
-  await run(async () => { await store.put("roster", doc); delete S.ui.rsEdit[st.key]; audit("roster_saved", `${coById(st.coId)?.code} ${st.ym}`, `${st.changes} change(s)`); }, "Roster saved.");
+  const st = rsState(); if(!st.changes) return;
+  const now = new Date().toISOString(), docs = [], told = [];
+  for(const [eid, o] of Object.entries(st.ed)){ const e = emp(eid); if(!canRoster(e)) continue;
+    const doc = clone(rosterDoc(eid, st.ym) || {id:`${eid}_${st.ym}`, empId:eid, coId:e.companyId, month:st.ym, days:{}}); doc.days = doc.days || {};
+    let upcoming = false; for(const [dd, v] of Object.entries(o)){ if((doc.days[dd] || "") === (v || "")) continue; if(v) doc.days[dd] = v; else delete doc.days[dd]; if(`${st.ym}-${dd}` >= today()) upcoming = true; }
+    doc.coId = e.companyId; doc.updatedAt = now; doc.updatedBy = S.me; docs.push(doc); if(upcoming && eid !== S.me) told.push(eid); }
+  await run(async () => { for(const d of docs) await store.put("roster", d); delete S.ui.rsEdit[st.key];
+    audit("roster_saved", `${coById(st.coId)?.code} ${st.ym}`, `${st.changes} change(s) · ${docs.length} employee(s)`);
+    for(const id of told) await notify(id, `Your shifts for ${monthLabel(st.ym)} were updated`, `by ${nm(S.me)} — open My Schedule to see them`, "roster", "", "roster_changed",
+      {heading:"Your shift schedule changed", intro:`${nm(S.me)} updated your shifts for ${monthLabel(st.ym)}. Open the HRM to see your schedule.`, cta:{label:"Open my schedule", go:"roster"}}); },
+    `Roster saved${told.length ? ` · ${told.length} employee${told.length === 1 ? "" : "s"} notified` : ""}.`);
 }
 async function rsExport(){
   const st = rsState(); let X; try { X = await loadXLSX(); } catch(e){ toast("The spreadsheet tool couldn't load."); return; }
@@ -3912,7 +3925,7 @@ async function rsImport(file){
     const head = rows[h].map(c => String(c).trim()), byCode = Object.fromEntries(SHIFTS(st.coId).map(x => [x.code.toUpperCase(), x.id])); byCode.OFF = "off";
     const colDate = head.map(c => { const m = c.match(/^(\d{4})-(\d{2})-(\d{2})$/) || c.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/); if(!m) return null; const d = m[1].length === 4 ? `${m[1]}-${m[2]}-${m[3]}` : `${m[3]}-${pad(m[2])}-${pad(m[1])}`; return d.slice(0,7) === st.ym ? d : null; });
     let n = 0, bad = 0, who = 0;
-    for(const r of rows.slice(h + 1)){ const e = empByNo(r[head.findIndex(c => /employee\s*id/i.test(c))]); if(!e || e.companyId !== st.coId){ if(String(r[0]||"").trim()) who++; continue; }
+    for(const r of rows.slice(h + 1)){ const e = empByNo(r[head.findIndex(c => /employee\s*id/i.test(c))]); if(!e || e.companyId !== st.coId || !canRoster(e)){ if(String(r[0]||"").trim()) who++; continue; }
       colDate.forEach((d, j) => { if(!d) return; const c = String(r[j] || "").trim().toUpperCase(); if(!c){ return; } const v = byCode[c]; if(!v){ bad++; return; } rsSet(st.key, e.id, d.slice(8,10), v); n++; }); }
     render(); toast(`${n} cells read${bad ? ` · ${bad} unknown codes skipped` : ""}${who ? ` · ${who} rows not in ${coById(st.coId)?.code}` : ""}. Check and press Save roster.`);
   } catch(e){ toast("This file couldn't be read."); }
@@ -5002,8 +5015,8 @@ document.addEventListener("click", async ev => {
     case "rs-save": return rsSave();
     case "rs-discard": { const st = rsState(); delete (S.ui.rsEdit || {})[st.key]; render(); return; }
     case "rs-export": return rsExport();
-    case "rs-week": { const st = rsState(); for(const e of st.people) st.dds.forEach((d, i) => { if(i < 7) return; const v = st.val(e.id, st.dds[i % 7]); if(v) rsSet(st.key, e.id, d.slice(8,10), v); }); render(); toast("Week 1 repeated — check and Save roster."); return; }
-    case "rs-copy": { const st = rsState(); let n = 0; for(const e of st.people) for(const d of st.dds){ const src = addDays(d, -28), v = rosterDoc(st.coId, src.slice(0,7))?.days?.[e.id]?.[src.slice(8,10)]; if(v){ rsSet(st.key, e.id, d.slice(8,10), v); n++; } }
+    case "rs-week": { const st = rsState(); for(const e of st.people.filter(canRoster)) st.dds.forEach((d, i) => { if(i < 7) return; const v = st.val(e.id, st.dds[i % 7]); if(v) rsSet(st.key, e.id, d.slice(8,10), v); }); render(); toast("Week 1 repeated — check and Save roster."); return; }
+    case "rs-copy": { const st = rsState(); let n = 0; for(const e of st.people.filter(canRoster)) for(const d of st.dds){ const src = addDays(d, -28), v = rosterDoc(e.id, src.slice(0,7))?.days?.[src.slice(8,10)]; if(v){ rsSet(st.key, e.id, d.slice(8,10), v); n++; } }
       render(); toast(n ? `${n} days copied from 4 weeks earlier — check and Save roster.` : "Nothing to copy from last month."); return; }
     case "shift-new": S.ui.shiftErr = ""; S.modal = {kind:"shift", co:v}; renderModal(); return;
     case "shift-edit": S.ui.shiftErr = ""; S.modal = {kind:"shift", id}; renderModal(); return;
@@ -5100,7 +5113,7 @@ document.addEventListener("change", async ev => {
   if(t.id === "dco"){ S.ui.dco = t.value; render(); return; }
   if(t.id === "rs-co"){ S.ui.rsCo = t.value; render(); return; }
   if(t.id === "rs-off"){ S.ui.rsOff = t.value; render(); return; }
-  if(t.id === "rs-import"){ const f = t.files?.[0]; t.value = ""; if(f && isHR()) await rsImport(f); return; }
+  if(t.id === "rs-import"){ const f = t.files?.[0]; t.value = ""; if(f && rsState().edit) await rsImport(f); return; }
   if(t.dataset?.coLogo !== undefined){ const f = t.files?.[0]; if(f) try { await setCfg(`companies.${Number(t.dataset.coLogo)}.logo`, await uploadImage(f, {logo:true})); } catch(err){ toast("This image couldn't be read. Try another file."); } return; }
   if(t.id === "att-office"){ S.ui.attOffice = t.value; render(); return; }
   if(t.id === "att-co"){ S.ui.attCo = t.value; render(); return; }
@@ -5176,12 +5189,12 @@ document.addEventListener("change", async ev => {
   if(dk.startsWith("qa-")){ if(t.name === "type") delete S.drafts[dk].amount; renderModal(); return; }
 });
 /* shift roster: click or drag over cells to paint the chosen shift */
-function rsPaintCell(td){ if(!td || !isHR()) return; const [eid, dd] = td.dataset.rsc.split("|"), st = rsState(), v = S.ui.rsPaint ?? (SHIFTS(st.coId)[0]?.id || "off");
+function rsPaintCell(td){ if(!td || !canRoster(emp(td.dataset.rsc.split("|")[0]))) return; const [eid, dd] = td.dataset.rsc.split("|"), st = rsState(), v = S.ui.rsPaint ?? (SHIFTS(st.coId)[0]?.id || "off");
   rsSet(st.key, eid, dd, v); td.innerHTML = rsCell(v); td.classList.add("chg"); }
 const rsEnd = () => { if(S.ui.rsDrag){ S.ui.rsDrag = false; setTimeout(render, 0); } };   // re-render after the click has finished
 document.addEventListener("pointerdown", ev => { const td = ev.target.closest?.("[data-rsc]"); if(!td){ if(S.ui.rsDrag) rsEnd(); return; } ev.preventDefault(); S.ui.rsDrag = true; rsPaintCell(td); });
 document.addEventListener("pointerover", ev => { if(!S.ui.rsDrag) return; const td = ev.target.closest?.("[data-rsc]"); if(td) rsPaintCell(td); });
-for(const t of ["pointerup","pointercancel","mouseup"]) document.addEventListener(t, rsEnd);
+for(const t of ["pointerup","pointercancel","mouseup","click"]) window.addEventListener(t, rsEnd, true);   // cell content is pointer-events:none, so the cell itself stays the event target
 window.addEventListener("blur", rsEnd);
 /* recruitment pipeline: drag a candidate card onto another stage (column, stage tab or the "not continued" strip) */
 document.addEventListener("dragstart", ev => { const c = ev.target.closest?.("[data-drag]"); if(!c) return; S.ui.dragCand = c.dataset.drag; ev.dataTransfer.effectAllowed = "move"; try { ev.dataTransfer.setData("text/plain", c.dataset.drag); } catch(e){} c.classList.add("dragging"); document.body.classList.add("dnd"); });
