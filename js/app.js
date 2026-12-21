@@ -72,15 +72,15 @@ const COLS = ["employees","private","requests","candidates","tasks","reviews","r
 const DEFAULT_CONFIG = {
   flows:{wfh:["supervisor"], annual:["supervisor","hrd"], bereavement:["supervisor","hrd"], marriage:["supervisor","hrd"], maternity:["supervisor","hrd"], paternity:["supervisor","hrd"], sick:["supervisor","hrd"], unpaid:["supervisor","hrd","gm"]},
   leaveTypes:{
-    annual:{name:"Annual Leave", track:true, renewal:12, probation:0, unit:"work", paid:true, doc:false, gender:"all", active:true},
+    annual:{name:"Annual Leave", track:true, renewal:12, au:16, carry:true, probation:0, unit:"work", paid:true, doc:false, gender:"all", active:true},
     bereavement:{name:"Bereavement Leave", track:true, renewal:3, probation:3, unit:"work", paid:true, doc:false, gender:"all", active:true},
     marriage:{name:"Marriage Leave", track:true, renewal:3, probation:3, unit:"work", paid:true, doc:true, gender:"all", active:true},
-    maternity:{name:"Maternity Leave", track:true, renewal:90, probation:90, unit:"calendar", paid:true, doc:true, gender:"F", active:true},
+    maternity:{name:"Maternity Leave", track:true, renewal:30, pkwtt:90, probation:30, unit:"calendar", paid:true, doc:true, gender:"F", active:true},
     paternity:{name:"Paternity Leave", track:true, renewal:2, probation:2, unit:"work", paid:true, doc:false, gender:"M", active:true},
     sick:{name:"Sick Leave", track:true, renewal:14, probation:7, unit:"work", paid:true, doc:true, gender:"all", active:true},
     unpaid:{name:"Unpaid Leave", track:false, renewal:0, probation:0, unit:"work", paid:false, doc:false, gender:"all", active:true}
   },
-  wfhMaxPerMonth:8, contractReminderDays:30, contractFlagMonths:6,
+  wfhMaxPerMonth:0, contractReminderDays:30, contractFlagMonths:6,
   holidays:[{date:"2026-12-25",name:"Christmas Day"},{date:"2027-01-01",name:"New Year's Day"}],
   email:{onTask:true, onRequest:false},
   criteria:["Quality of work","Productivity","Teamwork","Communication","Initiative & ownership"],
@@ -207,7 +207,13 @@ function balance(eid, type){
   if(type === "annual" && t.track && e){ const t0 = today(), cb = cbDays(e, "0000-01-01", `${t0.slice(0,4)}-12-31`); cbUsed = cb.filter(d => d <= t0).length; cbPend = cb.length - cbUsed; used += cbUsed; pend += cbPend; }
   return {quota:granted, granted, used, pend, cbUsed, cbPend, avail:granted - used - pend, unlimited:!t.track};
 }
-const grantDefaults = (e, ctype) => Object.fromEntries(typesFor(e).filter(([k,t]) => t.track).map(([k,t]) => [k, Number(ctype === "Probation" ? t.probation : t.renewal) || 0]));
+/* days added with a new contract: Probation → "probation"; PKWTT → "pkwtt" if set (e.g. maternity 3 months); otherwise "renewal" (PKWT);
+   staff on the Australian public-holiday calendar get "au" if set (e.g. annual 16 instead of 12) */
+const has = v => v !== undefined && v !== null && v !== "";
+const grantDays = (t, e, ctype) => ctype === "Probation" ? Number(t.probation) || 0 : Number(holCal(e) === "AU" && has(t.au) ? t.au : ctype === "PKWTT" && has(t.pkwtt) ? t.pkwtt : t.renewal) || 0;
+const grantDefaults = (e, ctype) => Object.fromEntries(typesFor(e).filter(([k,t]) => t.track).map(([k,t]) => [k, grantDays(t, e, ctype)]));
+/* at a renewal, what is left of every quota type that isn't carried over (only Annual Leave is, by default) expires */
+const expiring = e => (e?.contracts || []).length ? typesFor(e).filter(([k,t]) => t.track && !t.carry).map(([k,t]) => [k, Math.max(0, balance(e.id, k).avail)]).filter(([, v]) => v > 0) : [];
 const grantEntries = (amounts, reason, date) => Object.entries(amounts).filter(([k,v]) => Number(v) > 0).map(([type,v]) => ({id:uid("g"), date:date||today(), type, delta:Number(v), reason, by:S.me}));
 const typesFor = e => Object.entries(LT()).filter(([k,t]) => t.active && (t.gender === "all" || !e?.gender || t.gender === e.gender));
 /* Job levels (jabatan) are managed by HRD. Each level has an access type that sets what the person can do in the app. */
@@ -383,7 +389,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.26.1", SCHEMA = 2;
+const APP_VERSION = "4.27.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -4482,12 +4488,14 @@ async function saveContractEdit(){
 function mContract(){
   const e = emp(S.modal.id), k = "ct-"+e.id, type = dv(k,"type","PKWT"), start = dv(k,"start", e.contract?.end ? addDays(e.contract.end,1) : today());
   return `<form data-draft="${k}" data-submit="contract" novalidate><div class="md-h"><span class="tile c2">${ic("doc")}</span><h2>New contract · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
-  <div class="md-b"><div class="fields"><label class="f"><span>Contract type</span><select name="type">${["Probation","PKWT","PKWTT"].map(t => `<option ${type===t?"selected":""}>${t}</option>`).join("")}</select></label>
+  <div class="md-b"><div class="fields"><label class="f"><span>Contract type</span><select name="type" data-rerender="1">${["Probation","PKWT","PKWTT"].map(t => `<option ${type===t?"selected":""}>${t}</option>`).join("")}</select></label>
     
     <label class="f"><span>Start</span><input type="date" name="start" value="${esc(start)}"></label>
     ${type !== "PKWTT" ? `<label class="f"><span>End</span><input type="date" name="end" value="${esc(dv(k,"end", addDays(start, type==="Probation"?90:365)))}"></label>` : ""}</div>
     <label class="chk"><input type="checkbox" name="status" ${dv(k,"status",true)?"checked":""}><span>Set employee status to ${type === "Probation" ? "Probation" : "Active"}</span></label>
-    ${grantFields(e, k, type)}</div>
+    ${grantFields(e, k, type)}
+    ${dv(k,"grant",true) && (e.contracts || []).length ? (() => { const exp = expiring(e), carry = typesFor(e).filter(([x,t]) => t.track && t.carry).map(([x,t]) => [t.name, balance(e.id, x).avail]).filter(([, v]) => v > 0);
+      return carry.length || exp.length ? `<div class="note">${ic("info")}<div>${carry.length ? `<b>Carried over:</b> ${carry.map(([n, v]) => `${esc(n)} ${v} day${v === 1 ? "" : "s"} left stay${v === 1 ? "s" : ""} and the new quota is added on top.`).join(" ")}` : ""}${exp.length ? `${carry.length ? "<br>" : ""}<b>Expire with this renewal:</b> ${exp.map(([x, v]) => `${esc(LT()[x].name)} ${v} day${v === 1 ? "" : "s"}`).join(", ")} (not carried over).` : ""}</div></div>` : ""; })() : ""}</div>
   <div class="md-f"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save contract</button></div></form>`;
 }
 function grantFields(e, k, ctype){
@@ -4502,10 +4510,13 @@ async function saveContract(){
   const e = clone(emp(S.modal.id)), k = "ct-"+e.id, type = dv(k,"type","PKWT"), start = dv(k,"start", e.contract?.end ? addDays(e.contract.end,1) : today());
   const c = {type, no:(dv(k,"no","")||"").trim(), start, end: type === "PKWTT" ? null : dv(k,"end", addDays(start, type==="Probation"?90:365))};
   if(c.end && c.end < c.start){ toast("End date must be after the start date."); return; }
+  const gon = !!dv(k,"grant",true), exp = gon ? expiring(e) : [], at = c.start <= today() ? today() : c.start;
+  const x0 = exp.map(([t, v]) => ({id:uid("g"), date:at, type:t, delta:-v, reason:`Unused ${LT()[t].name} expired at contract renewal (not carried over)`, by:S.me}));
   e.contract = c; e.contracts = (e.contracts||[]).concat([c]); if(dv(k,"status",true)) e.status = type === "Probation" ? "Probation" : "Active";
+  e.quotaLog = (e.quotaLog||[]).concat(x0);
   const g = grantEntries(readGrants(e, k, type), `${type} contract — added on ${e.contracts.length > 1 ? "renewal" : "new contract"}`, c.start <= today() ? today() : c.start);
   e.quotaLog = (e.quotaLog||[]).concat(g);
-  e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`New ${type} contract: ${fmt(c.start)}${c.end?" – "+fmt(c.end):" (permanent)"}.${g.length ? " Leave quota added: " + g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ") + "." : ""}`}]);
+  e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`New ${type} contract: ${fmt(c.start)}${c.end?" – "+fmt(c.end):" (permanent)"}.${g.length ? " Leave quota added: " + g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ") + "." : ""}${x0.length ? " Expired (not carried over): " + x0.map(x => `${LT()[x.type].name} ${x.delta}`).join(", ") + "." : ""}`}]);
   S.modal = null; delete S.drafts[k];
   await run(async () => { await store.put("employees", e); audit("contract_added", `${e.empNo} ${e.name}`, `${type} ${c.start}..${c.end || "permanent"}${g.length ? " · quota +" + g.map(x => x.type + " " + x.delta).join(", ") : ""}`); await notify(e.id, "Your contract was updated", `${type}${c.end ? " until "+fmt(c.end) : " (permanent)"}${g.length ? " · leave quota added" : ""}`, "profile", e.id, "contract",
     {heading:"Your contract was updated", intro:`HR recorded a ${e.contracts.length > 1 ? "contract renewal" : "new contract"} on your profile.`, rows:[["Type", type], ["Start", fmt(c.start)], ["End", c.end ? fmt(c.end) : "Permanent"]].concat(g.length ? [["Leave quota added", g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ")]] : []), cta:{label:"View my contract", go:"profile", ref:e.id}}); }, g.length ? "Contract saved and leave quota added." : "Contract saved.");
@@ -4580,13 +4591,16 @@ function vSettings(){
         ${f.length>1?`<button type="button" data-act="flow-rm" data-k="${k}" data-i="${i}" aria-label="Remove step">${ic("x")}</button>`:""}`}</span>`).join("")}
         ${!ro && avail.length ? `<select class="flow-add" data-k="${k}" aria-label="Add approval step" style="width:auto;min-height:32px;padding:4px 8px"><option value="">+ Add step</option>${avail.map(a => `<option value="${esc(a)}">${esc(apLabel(a))}${a.startsWith("job:")?" (job level)":""}</option>`).join("")}</select>` : ""}</div></td></tr>`; }).join("")}</tbody></table></div>`;
   } else if(tab === "types"){
-    body = `<div class="card-b"><p class="muted">Leave quota lives on each employee's profile. HRD sets how many days are added automatically when a contract is created or renewed (separately for probation contracts). Types without “Limit by quota” have no balance, e.g. Unpaid Leave. Changes save when you leave a field.</p>
+    body = `<div class="card-b"><p class="muted">Leave quota lives on each employee's profile. HRD sets how many days are added automatically when a contract is created or renewed: per PKWT contract, for a PKWTT contract if that is different (e.g. maternity 3 months), for staff on the Australian public-holiday calendar if different (e.g. annual 16), and for probation. At a renewal the unused days of a type are <b>carried over</b> only if “Carry over” is ticked (Annual Leave); the other types start fresh. Types without “Limit by quota” have no balance, e.g. Unpaid Leave. Changes save when you leave a field.</p>
       <p class="small muted" style="margin-top:6px">HRD sets the quota columns. Admin sets the leave type structure (name, quota limit, counting, paid, document, eligibility, active).</p></div>
-    <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Limit by quota</th><th>Added on renewal</th><th>Added on probation</th><th>Counted in</th><th>Paid</th><th>Document</th><th>For</th><th>Active</th></tr></thead><tbody>${Object.entries(LT()).map(([k,t]) => `<tr>
+    <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Limit by quota</th><th>Added per contract (PKWT)</th><th>PKWTT, if different</th><th>AU holidays, if different</th><th>Added on probation</th><th>Carry over at renewal</th><th>Counted in</th><th>Paid</th><th>Document</th><th>For</th><th>Active</th></tr></thead><tbody>${Object.entries(LT()).map(([k,t]) => `<tr>
       <td><input type="text" data-cfg="leaveTypes.${k}.name" value="${esc(t.name)}" ${roS?"disabled":""} style="min-width:170px"></td>
       <td><input type="checkbox" data-cfg="leaveTypes.${k}.track" ${t.track?"checked":""} ${roS?"disabled":""} aria-label="Limit by quota"></td>
       <td><input type="number" min="0" max="365" data-cfg="leaveTypes.${k}.renewal" value="${Number(t.renewal)||0}" ${roQ||!t.track?"disabled":""} style="width:84px" aria-label="Days added on renewal"></td>
+      <td><input type="number" min="0" max="365" data-cfg="leaveTypes.${k}.pkwtt" value="${has(t.pkwtt) ? Number(t.pkwtt) : ""}" placeholder="same" ${roQ||!t.track?"disabled":""} style="width:84px" aria-label="Days added for a permanent (PKWTT) contract"></td>
+      <td><input type="number" min="0" max="365" data-cfg="leaveTypes.${k}.au" value="${has(t.au) ? Number(t.au) : ""}" placeholder="same" ${roQ||!t.track?"disabled":""} style="width:84px" aria-label="Days added for staff on the Australian public-holiday calendar"></td>
       <td><input type="number" min="0" max="365" data-cfg="leaveTypes.${k}.probation" value="${Number(t.probation)||0}" ${roQ||!t.track?"disabled":""} style="width:84px" aria-label="Days added on probation"></td>
+      <td><input type="checkbox" data-cfg="leaveTypes.${k}.carry" ${t.carry?"checked":""} ${roQ||!t.track?"disabled":""} aria-label="Carry the unused days over at renewal"></td>
       <td><select data-cfg="leaveTypes.${k}.unit" ${roS?"disabled":""}><option value="work" ${t.unit==="work"?"selected":""}>Working days</option><option value="calendar" ${t.unit==="calendar"?"selected":""}>Calendar days</option></select></td>
       <td><input type="checkbox" data-cfg="leaveTypes.${k}.paid" ${t.paid?"checked":""} ${roS?"disabled":""} aria-label="Paid"></td>
       <td><input type="checkbox" data-cfg="leaveTypes.${k}.doc" ${t.doc?"checked":""} ${roS?"disabled":""} aria-label="Requires document"></td>
@@ -5547,7 +5561,7 @@ document.addEventListener("change", async ev => {
   if(t.classList.contains("flow-add") && t.value){ await setCfg("flows."+t.dataset.k, (cfg().flows[t.dataset.k]||[]).concat([t.value])); return; }
   if(t.dataset.machf){ const [id, f] = t.dataset.machf.split("|"); if(!["fmt","office"].includes(f)) return; return setCfg("machines", MACHINES().map(m => m.id === id ? Object.assign({}, m, {[f]:t.value}) : m)); }
   if(t.dataset.holmode !== undefined){ const hs = clone(cfg().holidays || []), h = hs[Number(t.dataset.holmode)]; if(h && CB_MODES[t.value]){ h.mode = t.value; await setCfg("holidays", hs); } return; }
-  if(t.dataset.cfg){ const val = t.type === "checkbox" ? t.checked : t.type === "number" ? Number(t.value||0) : t.value; await setCfg(t.dataset.cfg, val); if(/^hrd(Approver|Backup)$/.test(t.dataset.cfg) && canCfg(t.dataset.cfg)) await reassignHrdSteps(); return; }
+  if(t.dataset.cfg){ const val = t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" && t.placeholder ? "" : Number(t.value||0)) : t.value; await setCfg(t.dataset.cfg, val); if(/^hrd(Approver|Backup)$/.test(t.dataset.cfg) && canCfg(t.dataset.cfg)) await reassignHrdSteps(); return; }
   const f = syncDraft(t); if(!f) return;
   const dk = f.dataset.draft;
   // dates: while the year is still being typed (e.g. 0202) only save the value; re-render once it's a real year or the field loses focus
