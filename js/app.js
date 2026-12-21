@@ -383,7 +383,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.22.0", SCHEMA = 2;
+const APP_VERSION = "4.23.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -872,7 +872,7 @@ function sample(){
 function navItems(){
   const n = S.me ? pendingFor(S.me).length : 0, openTasks = S.D.tasks.filter(t => t.status === "open" && t.supervisorId === S.me).length + apMine().length;
   const g = [["Overview", [["dashboard","Dashboard","grid"],["announcements","Announcements","mega",annUnread().length]]]];
-  if(isMgmt()) g.push(["People", [["directory","Employees","users"],["recruitment","Recruitment","brief"],["attendance","Attendance","fp"]].concat(shiftCos().length ? [["roster","Shift Roster","cal"]] : []).concat([["reviews","Performance","star",openTasks],["reminders","Contracts & Reminders","clock"]])]);
+  if(isMgmt()) g.push(["People", [["directory","Employees","users"],["recruitment","Recruitment","brief"],["attendance","Attendance","fp"]].concat(shiftOffices().length ? [["roster","Shift Roster","cal"]] : []).concat([["reviews","Performance","star",openTasks],["reminders","Contracts & Reminders","clock"]])]);
   else if(isLead()) g.push(["My Team", [["directory","My Team","users"],["reviews","Performance Reviews","star",openTasks]]]);
   const time = []; if(isLead()) time.push(["approvals","Approvals","check",n]);
   time.push(["calendar","Team Calendar","cal"],["apply","Apply Request","plus"],["myrequests","My Requests","file"]);
@@ -2122,14 +2122,16 @@ function leaveMonth(e, ym){
   o.cb = cbDays(e, from, to).length; o.annual += o.cb;
   o.total = o.annual + o.bereavement + o.marriage + o.matpat + o.other; return o;
 }
-/* ---------- working hours per PT & shift roster ----------
-   A PT works either office hours (its own or the general ones in Settings → Attendance) or shifts: HR defines the shifts per PT
-   and fills a monthly roster (roster/<PT>_<YYYY-MM> → days[empId][DD] = shift id | "off"). Shift workers follow the roster on
-   public holidays too; an employee can be set to office hours or shifts individually (employee.workMode). */
-const coSched = co => (co && co.schedule) || {};
-const usesShift = e => !!e && typeof e === "object" && (e.workMode ? e.workMode === "shift" : coSched(coOf(e)).mode === "shift");
-const schedFor = e => { const cs = coSched(coOf(e)); return cs.mode === "office" && cs.start ? Object.assign(sched(), {start:cs.start, end:cs.end || sched().end, grace:cs.grace ?? sched().grace, breakMin:cs.breakMin ?? sched().breakMin, workdays:cs.workdays || sched().workdays}) : sched(); };
-const SHIFTS = coId => (cfg().shifts || []).filter(x => x && x.id && !x.archived && (!coId || x.coId === coId));
+/* ---------- working hours per office & shift roster ----------
+   Each office works either office hours (its own, or the general ones in Settings → Attendance) or shifts:
+   config.officeHours[<office name>] = {mode:""|"office"|"shift", start, end, grace, breakMin, workdays}. HR defines the shifts per
+   office (config.shifts[].office) and fills a monthly roster per employee. Shift workers follow the roster on public holidays too;
+   an employee can be set to office hours or shifts individually (employee.workMode). The old per-PT company.schedule is ignored. */
+const offSched = off => (off && (cfg().officeHours || {})[off]) || {};
+const coSched = co => (co && co.schedule) || {};   // legacy (pre-4.23), kept only to read old data
+const usesShift = e => !!e && typeof e === "object" && (e.workMode ? e.workMode === "shift" : offSched(e.office).mode === "shift");
+const schedFor = e => { const os = e?.workMode === "shift" ? {} : offSched(e?.office); return os.mode === "office" && os.start ? Object.assign(sched(), {start:os.start, end:os.end || sched().end, grace:os.grace ?? sched().grace, breakMin:os.breakMin ?? sched().breakMin, workdays:os.workdays || sched().workdays}) : sched(); };
+const SHIFTS = off => (cfg().shifts || []).filter(x => x && x.id && !x.archived && (!off || x.office === off));
 const shiftById = id => (cfg().shifts || []).find(x => x.id === id) || null;
 /* one roster document per employee per month: roster/<empId>_<YYYY-MM> → days[DD] = shift id | "off" (HR, or the person's
    supervisors and managers up the line, may write it — 0012_roster_leads.sql) */
@@ -2138,9 +2140,11 @@ const canRoster = e => !!e && (isHR() || (isLead() && e.id !== S.me && teamAll(S
 /* undefined = not a shift worker · null = no roster for that day yet · "off" · the shift */
 function rosterOf(e, s){ if(!usesShift(e)) return undefined; const v = rosterDoc(e.id, s.slice(0,7))?.days?.[s.slice(8,10)]; return v === "off" ? "off" : v ? shiftById(v) : null; }
 const shiftSpan = sh => { const a = toMin(sh.start), b = toMin(sh.end); return [a, b <= a ? b + 1440 : b]; };
-const shiftLabel = sh => sh ? `${sh.code} · ${sh.start}–${sh.end}` : "";
+/* split shift (e.g. 06:00–12:00 / 21:30–22:30): start → end overall, the gap end1 → start2 is the break */
+const shiftHours = sh => sh ? (sh.end1 && sh.start2 ? `${sh.start}–${sh.end1} / ${sh.start2}–${sh.end}` : `${sh.start}–${sh.end}`) : "";
+const shiftLabel = sh => sh ? `${sh.code} · ${shiftHours(sh)}` : "";
 const SH_COLORS = ["#2f6fed","#f08c00","#7048e8","#0ca678","#e64980","#1098ad","#5c7cfa","#a61e4d"];
-const shiftChip = sh => sh ? `<span class="shc" style="--c:${esc(sh.color || "#2f6fed")}" title="${esc(sh.name)} ${esc(sh.start)}–${esc(sh.end)}">${esc(sh.code)}</span>` : "";
+const shiftChip = sh => sh ? `<span class="shc" style="--c:${esc(sh.color || "#2f6fed")}" title="${esc(sh.name)} ${esc(shiftHours(sh))}">${esc(sh.code)}</span>` : "";
 const isWorkday = (s, who) => { const w = parse(s).getDay();
   if(usesShift(who)){ const r = rosterOf(who, s); return r === "off" ? false : true; }   // no roster yet → counted as a working day
   const sc = who && typeof who === "object" ? schedFor(who) : sched(); return (sc.workdays || [1,2,3,4,5]).includes(w) && !holMap(who)[s]; };
@@ -2807,7 +2811,7 @@ function attCSV(){
 }
 function pAttendance(e){
   const ym = attMonth(), r = computeAtt(e, ym), sc = schedFor(e);
-  return `<div class="row" style="justify-content:space-between">${monthNav(ym, "att-month")}<span class="small muted">${r.shift ? `Shift roster · ${SHIFTS(e.companyId).map(x => esc(shiftLabel(x))).join(" · ") || "no shifts defined yet"}${r.noRoster ? ` · <b>${r.noRoster} day(s) worked without a roster entry</b>` : ""}` : `Working hours ${esc(sc.start)}–${esc(sc.end)} · ${Number(sc.grace)||0} min grace`}</span></div>
+  return `<div class="row" style="justify-content:space-between">${monthNav(ym, "att-month")}<span class="small muted">${r.shift ? `Shift roster · ${SHIFTS(e.office).map(x => esc(shiftLabel(x))).join(" · ") || "no shifts defined yet"}${r.noRoster ? ` · <b>${r.noRoster} day(s) worked without a roster entry</b>` : ""}` : `Working hours ${esc(sc.start)}–${esc(sc.end)} · ${Number(sc.grace)||0} min grace`}</span></div>
   ${!r.hasData ? `<section class="card"><div class="empty"><b>No attendance data for ${monthLabel(ym)}</b>HRD uploads attendance from the attendance machine export.</div></section>` : `
   <div class="grid kpis">${kpi("Attendance rate", r.rate == null ? "—" : r.rate.toFixed(0)+"%", `${r.present + r.wfh} of ${r.expected - r.leave} workdays`)}${r.shift ? kpi("Overtime", (r.ot / 60).toFixed(1) + " h", `${r.otDays} day(s) · after shift end or on days off`) : kpi("Average check-in", r.avgIn, `start ${esc(sc.start)}`)}
     ${kpi("Late", r.late, `${r.lateMin} min total`, r.late ? "warn" : "")}${kpi("Absent", r.absent, "unexcused", r.absent ? "warn" : "")}${kpi("Leave · WFH", `${r.leave} · ${r.wfh}`, "approved")}${kpi("Hours worked", (r.mins/60).toFixed(1), r.workDays ? `avg ${dur(r.avgWork)} per day` : "breaks excluded")}${kpi("Break time", dur(r.brk), r.workDays ? `avg ${dur(r.avgBrk)} per day` : "")}</div>
@@ -3237,6 +3241,7 @@ async function renameOrg(kind, old, nv){
   if(list.includes(nv)){ toast(`“${nv}” already exists.`); render(); return; }
   const c = clone(cfg()); c[kind] = list.map(x => x === old ? nv : x);
   const affected = E().filter(e => e[field] === old);
+  if(kind === "offices"){ if(c.officeHours?.[old]){ c.officeHours[nv] = c.officeHours[old]; delete c.officeHours[old]; } c.shifts = (c.shifts || []).map(x => x.office === old ? Object.assign({}, x, {office:nv}) : x); }
   await run(async () => { await store.config(c); for(const e of affected) await store.put("employees", Object.assign(clone(e), {[field]:nv})); }, `Renamed to “${nv}”${affected.length ? ` and updated ${affected.length} employee(s)` : ""}.`);
 }
 
@@ -3791,7 +3796,7 @@ function mEmp(){
     <label class="f"><span>Employee ID</span><input type="text" name="empNo" value="${esc(dv(k,"empNo",base.empNo||""))}" ${isNew && !coV ? `placeholder="Choose the PT first"` : ""}>${isNew ? `<small>Filled in automatically for the chosen PT.</small>` : (e0.formerEmpNos||[]).length ? `<small>Earlier ID: ${esc(e0.formerEmpNos.join(", "))}</small>` : ""}</label>${f("email","Work email","email")}${f("phone","Phone","tel")}${f("attName","Name on attendance machine")}
     <label class="f"><span>Gender</span><select name="gender"><option value="">—</option><option value="F" ${dv(k,"gender",base.gender)==="F"?"selected":""}>Female</option><option value="M" ${dv(k,"gender",base.gender)==="M"?"selected":""}>Male</option></select></label>
     ${f("position","Position")}${orgSelect(k,"division","Division","divisions",base.division)}${orgSelect(k,"office","Office","offices",base.office)}
-    <label class="f"><span>Working hours</span><select name="workMode"><option value="" ${!dv(k,"workMode",base.workMode||"")?"selected":""}>Follow the PT${coById(coV) ? ` (${coSched(coById(coV)).mode === "shift" ? "shifts" : "office hours"})` : ""}</option><option value="office" ${dv(k,"workMode",base.workMode||"")==="office"?"selected":""}>Office hours</option><option value="shift" ${dv(k,"workMode",base.workMode||"")==="shift"?"selected":""}>Shifts (roster)</option></select></label>
+    <label class="f"><span>Working hours</span><select name="workMode"><option value="" ${!dv(k,"workMode",base.workMode||"")?"selected":""}>Follow the office${dv(k,"office",base.office||"") ? ` (${offSched(dv(k,"office",base.office||"")).mode === "shift" ? "shifts" : `office hours ${schedFor({office:dv(k,"office",base.office||"")}).start}–${schedFor({office:dv(k,"office",base.office||"")}).end}`})` : ""}</option><option value="office" ${dv(k,"workMode",base.workMode||"")==="office"?"selected":""}>Office hours</option><option value="shift" ${dv(k,"workMode",base.workMode||"")==="shift"?"selected":""}>Shifts (roster)</option></select></label>
     <label class="f"><span>Public holidays</span><select name="holCal">${Object.entries(HCAL).map(([c, l]) => `<option value="${c}" ${(dv(k,"holCal",base.holCal||"ID")) === c ? "selected" : ""}>${l} (${c})</option>`).join("")}</select><small>Which country's public holidays count as days off for this person.</small></label>
     <label class="f"><span>Direct supervisor</span><select name="supervisorId"><option value="">None</option>${E().filter(x => x.id !== e0?.id).map(x => `<option value="${x.id}" ${dv(k,"supervisorId",base.supervisorId||"")===x.id?"selected":""}>${esc(x.name)} — ${esc(x.position)}</option>`).join("")}</select></label>
     <label class="f"><span>Job level</span><select name="jobLevel"><option value="">Select job level</option>${[...new Set(JOBS().map(j => j.name).concat(base.jobLevel ? [base.jobLevel] : []))].map(j => `<option ${dv(k,"jobLevel",base.jobLevel||"")===j?"selected":""}>${esc(j)}</option>`).join("")}</select><small>Job levels and their access are managed in Settings → Organization.</small></label>
@@ -3858,42 +3863,40 @@ async function renumGo(){
   }, `${moves.length} Employee IDs updated.`);
 }
 /* ---------- Shift Roster page: HR plans, everyone sees their own (leads: their team) ---------- */
-const shiftCos = () => COS().filter(co => coSched(co).mode === "shift" || E().some(e => e.companyId === co.id && e.workMode === "shift"));
+const shiftOffices = () => (cfg().offices || []).filter(o => offSched(o).mode === "shift" || E().some(e => e.office === o && e.workMode === "shift"));
 function rsState(){
   const m = me(), team = isHR() ? null : new Set([m?.id].concat(isLead() ? teamAll(m.id).map(x => x.id) : []));
-  const cos = shiftCos().filter(co => isHR() || E().some(e => e.companyId === co.id && team.has(e.id) && usesShift(e))), mine = cos.find(c => c.id === m?.companyId);
-  const coId = cos.some(c => c.id === S.ui.rsCo) ? S.ui.rsCo : (mine || cos[0])?.id, ym = S.ui.rsYm || today().slice(0, 7);
+  const offs = shiftOffices().filter(o => isHR() || E().some(e => e.office === o && team.has(e.id) && usesShift(e)));
+  const off = offs.includes(S.ui.rsOff) ? S.ui.rsOff : (offs.includes(m?.office) ? m.office : offs[0]), ym = S.ui.rsYm || today().slice(0, 7);
   const last = addDays(iso(new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 1)), -1), dds = []; for(let d = `${ym}-01`; d <= last; d = addDays(d, 1)) dds.push(d);
-  let people = E().filter(e => e.companyId === coId && usesShift(e) && e.status !== "Resigned" && (!e.joinDate || e.joinDate <= last) && (!S.ui.rsOff || e.office === S.ui.rsOff));
+  let people = off ? E().filter(e => e.office === off && usesShift(e) && e.status !== "Resigned" && (!e.joinDate || e.joinDate <= last)) : [];
   if(team) people = people.filter(e => team.has(e.id));
   people.sort((a,b) => divOf(a).localeCompare(divOf(b)) || a.name.localeCompare(b.name));
-  const key = `${coId}_${ym}`, ed = (S.ui.rsEdit || {})[key] || {};
+  const key = `${off}_${ym}`, ed = (S.ui.rsEdit || {})[key] || {};
   const val = (eid, d) => { const dd = d.slice(8,10), x = ed[eid]?.[dd]; return x !== undefined ? x : (rosterDoc(eid, ym)?.days?.[dd] || ""); };
   const lastSaved = people.map(e => rosterDoc(e.id, ym)).filter(Boolean).sort((a,b) => (b.updatedAt||"").localeCompare(a.updatedAt||""))[0] || null;
-  return {cos, coId, ym, dds, people, key, doc:lastSaved, ed, val, edit:people.some(canRoster), changes:Object.values(ed).reduce((n, o) => n + Object.keys(o).length, 0)};
+  return {offs, off, ym, dds, people, key, doc:lastSaved, ed, val, edit:people.some(canRoster), changes:Object.values(ed).reduce((n, o) => n + Object.keys(o).length, 0)};
 }
 const rsCell = v => v === "off" ? `<span class="shc off">OFF</span>` : v ? shiftChip(shiftById(v)) || `<span class="shc">?</span>` : "";
 function vRoster(){
-  const st = rsState(), edit = st.edit; if(!st.coId) return `<div class="page-h"><div><h1>Shift Roster</h1></div></div><section class="card"><div class="empty"><b>No PT works in shifts yet</b>${isHR() ? "Set a PT to “Shifts (roster)” in Settings → Attendance → Working hours per company, and add its shifts." : ""}</div></section>`;
-  const co = coById(st.coId), shifts = SHIFTS(st.coId), paint = S.ui.rsPaint ?? (shifts[0]?.id || "off"), hol = holMap(st.people[0] || null);
-  const offices = [...new Set(E().filter(e => e.companyId === st.coId && usesShift(e)).map(e => e.office).filter(Boolean))];
+  const st = rsState(), edit = st.edit; if(!st.off) return `<div class="page-h"><div><h1>Shift Roster</h1></div></div><section class="card"><div class="empty"><b>No office works in shifts yet</b>${isHR() ? "Set an office to “Shifts (roster)” in Settings → Attendance → Working hours per office, and add its shifts." : ""}</div></section>`;
+  const shifts = SHIFTS(st.off), paint = S.ui.rsPaint ?? (shifts[0]?.id || "off"), hol = holMap(st.people[0] || null);
   const head = `<div class="page-h"><div><h1>${edit ? "Shift Roster" : "My Schedule"}</h1><p>${edit ? `${isHR() ? "" : "Plan your team's shifts — HR and the employees see them right away. "}Plan who works which shift each day. Pick a shift below, then click or drag over the cells. Late arrival, overtime and leave days are counted from this roster; public holidays are normal working days unless the roster says OFF.` : `Your shifts${isLead() ? " and your team's" : ""} as planned by HR.`}</p></div>
     ${edit || isHR() ? `<div class="row"><button class="btn" type="button" data-act="rs-export">${ic("download")}Excel</button><label class="btn">${ic("upload")}Import<input type="file" accept=".xlsx,.xls,.csv" id="rs-import" hidden></label></div>` : ""}</div>`;
-  const bar = `<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">${st.cos.length > 1 ? `<select id="rs-co" style="width:auto">${st.cos.map(c => `<option value="${c.id}" ${c.id===st.coId?"selected":""}>${esc(c.code)} · ${esc(c.name)}</option>`).join("")}</select>` : `<span class="tag">${esc(co.name)}</span>`}
-    ${monthNav(st.ym, "rs-month")}${offices.length > 1 ? `<select id="rs-off" style="width:auto"><option value="">All offices</option>${offices.map(o => `<option ${S.ui.rsOff===o?"selected":""}>${esc(o)}</option>`).join("")}</select>` : ""}
-    <span class="small muted">${shifts.map(x => `${shiftChip(x)} ${esc(x.start)}–${esc(x.end)}`).join(" &nbsp; ")}</span></div>`;
+  const bar = `<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">${st.offs.length > 1 ? `<select id="rs-off" style="width:auto" aria-label="Office">${st.offs.map(o => `<option ${o===st.off?"selected":""}>${esc(o)}</option>`).join("")}</select>` : `<span class="tag">${esc(st.off)}</span>`}
+    ${monthNav(st.ym, "rs-month")}<span class="small muted">${shifts.map(x => `${shiftChip(x)} ${esc(shiftHours(x))}`).join(" &nbsp; ")}</span></div>`;
   const tools = edit ? `<div class="row rs-pal" style="gap:8px;flex-wrap:wrap;align-items:center"><span class="small muted">Paint:</span>
       ${shifts.map(x => `<button type="button" class="btn sm ${paint===x.id?"pri":""}" data-act="rs-paint" data-v="${x.id}">${shiftChip(x)} ${esc(x.name)}</button>`).join("")}
       <button type="button" class="btn sm ${paint==="off"?"pri":""}" data-act="rs-paint" data-v="off"><span class="shc off">OFF</span> Day off</button><button type="button" class="btn sm ${paint===""?"pri":""}" data-act="rs-paint" data-v="">Clear</button>
       <span style="flex:1"></span><button class="btn sm" type="button" data-act="rs-week">Repeat week 1</button><button class="btn sm" type="button" data-act="rs-copy">Copy last month</button></div>
     <div class="note ${st.changes ? "warn" : ""}">${ic(st.changes ? "alert" : "check")}<div style="flex:1">${st.changes ? `<b>${st.changes} change${st.changes === 1 ? "" : "s"} not saved yet</b>` : st.doc?.updatedAt ? `Saved · ${fmt(st.doc.updatedAt.slice(0,10))} by ${esc(nm(st.doc.updatedBy))}` : "Not planned yet"}</div><button class="btn sm" type="button" data-act="rs-discard" ${st.changes ? "" : "disabled"}>Discard</button><button class="btn sm pri" type="button" data-act="rs-save" ${st.changes ? "" : "disabled"}>Save roster</button></div>
-    ${!shifts.length ? `<div class="note warn">${ic("alert")}<div>No shifts defined for ${esc(co.code)} yet — add them in Settings → Attendance → Working hours per company.</div></div>` : ""}` : "";
+    ${!shifts.length ? `<div class="note warn">${ic("alert")}<div>No shifts defined for ${esc(st.off)} yet — add them in Settings → Attendance → Working hours per office.</div></div>` : ""}` : "";
   const dow = d => DOWL[parse(d).getDay()].slice(0, 2);
   const grid = st.people.length ? `<div class="tw rs-wrap"><table class="t rs"><thead><tr><th class="rs-n">Employee</th>${st.dds.map(d => `<th class="${hol[d] ? "rs-hol" : ""} ${[0,6].includes(parse(d).getDay()) ? "rs-we" : ""}" title="${esc(hol[d] || "")}">${Number(d.slice(8))}<span>${dow(d)}</span></th>`).join("")}<th class="r">Shifts</th></tr></thead><tbody>
       ${st.people.map(e => `<tr><td class="rs-n"><b>${esc(e.name)}</b><span class="small muted">${esc(e.empNo)}${divOf(e) ? " · " + esc(divOf(e)) : ""}</span></td>${st.dds.map(d => `<td class="rsc ${canRoster(e) ? "ed" : ""} ${d === today() ? "rs-today" : ""}" ${canRoster(e) ? `data-rsc="${e.id}|${d.slice(8,10)}"` : ""}>${rsCell(st.val(e.id, d))}</td>`).join("")}
         <td class="r num">${st.dds.filter(d => { const v = st.val(e.id, d); return v && v !== "off"; }).length}</td></tr>`).join("")}
       <tr class="rs-sum"><td class="rs-n small muted">On duty</td>${st.dds.map(d => `<td class="small">${shifts.map(x => { const n = st.people.filter(e => st.val(e.id, d) === x.id).length; return n ? `<div style="color:${esc(x.color)}">${esc(x.code)}${n}</div>` : ""; }).join("")}</td>`).join("")}<td></td></tr>
-    </tbody></table></div>` : `<div class="empty">${edit ? `Nobody in ${esc(co.name)} works in shifts yet.` : "You're not on a shift roster."}</div>`;
+    </tbody></table></div>` : `<div class="empty">${edit ? `Nobody in ${esc(st.off)} works in shifts yet.` : "You're not on a shift roster."}</div>`;
   return head + `<section class="card"><div class="card-b stack">${bar}${tools}</div>${grid}</section>`;
 }
 function rsSet(key, eid, dd, v){ S.ui.rsEdit = S.ui.rsEdit || {}; const ed = S.ui.rsEdit[key] = S.ui.rsEdit[key] || {}; (ed[eid] = ed[eid] || {})[dd] = v; }
@@ -3901,11 +3904,11 @@ async function rsSave(){
   const st = rsState(); if(!st.changes) return;
   const now = new Date().toISOString(), docs = [], told = [];
   for(const [eid, o] of Object.entries(st.ed)){ const e = emp(eid); if(!canRoster(e)) continue;
-    const doc = clone(rosterDoc(eid, st.ym) || {id:`${eid}_${st.ym}`, empId:eid, coId:e.companyId, month:st.ym, days:{}}); doc.days = doc.days || {};
+    const doc = clone(rosterDoc(eid, st.ym) || {id:`${eid}_${st.ym}`, empId:eid, coId:e.companyId, office:e.office, month:st.ym, days:{}}); doc.days = doc.days || {};
     let upcoming = false; for(const [dd, v] of Object.entries(o)){ if((doc.days[dd] || "") === (v || "")) continue; if(v) doc.days[dd] = v; else delete doc.days[dd]; if(`${st.ym}-${dd}` >= today()) upcoming = true; }
-    doc.coId = e.companyId; doc.updatedAt = now; doc.updatedBy = S.me; docs.push(doc); if(upcoming && eid !== S.me) told.push(eid); }
+    doc.coId = e.companyId; doc.office = e.office; doc.updatedAt = now; doc.updatedBy = S.me; docs.push(doc); if(upcoming && eid !== S.me) told.push(eid); }
   await run(async () => { for(const d of docs) await store.put("roster", d); delete S.ui.rsEdit[st.key];
-    audit("roster_saved", `${coById(st.coId)?.code} ${st.ym}`, `${st.changes} change(s) · ${docs.length} employee(s)`);
+    audit("roster_saved", `${st.off} ${st.ym}`, `${st.changes} change(s) · ${docs.length} employee(s)`);
     for(const id of told) await notify(id, `Your shifts for ${monthLabel(st.ym)} were updated`, `by ${nm(S.me)} — open My Schedule to see them`, "roster", "", "roster_changed",
       {heading:"Your shift schedule changed", intro:`${nm(S.me)} updated your shifts for ${monthLabel(st.ym)}. Open the HRM to see your schedule.`, cta:{label:"Open my schedule", go:"roster"}}); },
     `Roster saved${told.length ? ` · ${told.length} employee${told.length === 1 ? "" : "s"} notified` : ""}.`);
@@ -3915,63 +3918,69 @@ async function rsExport(){
   const code = v => v === "off" ? "OFF" : v ? shiftById(v)?.code || "" : "";
   const rows = [["Employee ID","Name"].concat(st.dds.map(d => d))].concat(st.people.map(e => [e.empNo, e.name].concat(st.dds.map(d => code(st.val(e.id, d))))));
   const wb = X.utils.book_new(), ws = X.utils.aoa_to_sheet(rows); ws["!cols"] = [{wch:12},{wch:26}].concat(st.dds.map(() => ({wch:6}))); X.utils.book_append_sheet(wb, ws, "Roster");
-  const help = X.utils.aoa_to_sheet([["Shift codes for " + coById(st.coId)?.name]].concat(SHIFTS(st.coId).map(x => [x.code, x.name, `${x.start}–${x.end}`])).concat([["OFF","Day off",""],[""],["Leave a cell empty for no plan. Keep the header row and the Employee ID column."]]));
+  const help = X.utils.aoa_to_sheet([["Shift codes for " + st.off]].concat(SHIFTS(st.off).map(x => [x.code, x.name, shiftHours(x)])).concat([["OFF","Day off",""],[""],["Leave a cell empty for no plan. Keep the header row and the Employee ID column."]]));
   X.utils.book_append_sheet(wb, help, "Codes");
-  await download(`Roster_${coById(st.coId)?.code}_${st.ym}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"}));
+  await download(`Roster_${st.off.replace(/[^A-Za-z0-9]+/g, "_")}_${st.ym}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"}));
 }
 async function rsImport(file){
   const st = rsState(); let X; try { X = await loadXLSX(); } catch(e){ toast("The spreadsheet tool couldn't load."); return; }
   try { const wb = X.read(await file.arrayBuffer(), {type:"array", cellDates:false, raw:false}), rows = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:false, defval:""});
     const h = rows.findIndex(r => r.some(c => /employee\s*id/i.test(String(c)))); if(h < 0){ toast("No “Employee ID” column found — use the Excel export as template."); return; }
-    const head = rows[h].map(c => String(c).trim()), byCode = Object.fromEntries(SHIFTS(st.coId).map(x => [x.code.toUpperCase(), x.id])); byCode.OFF = "off";
+    const head = rows[h].map(c => String(c).trim()), byCode = Object.fromEntries(SHIFTS(st.off).map(x => [x.code.toUpperCase(), x.id])); byCode.OFF = "off";
     const colDate = head.map(c => { const m = c.match(/^(\d{4})-(\d{2})-(\d{2})$/) || c.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/); if(!m) return null; const d = m[1].length === 4 ? `${m[1]}-${m[2]}-${m[3]}` : `${m[3]}-${pad(m[2])}-${pad(m[1])}`; return d.slice(0,7) === st.ym ? d : null; });
     let n = 0, bad = 0, who = 0;
-    for(const r of rows.slice(h + 1)){ const e = empByNo(r[head.findIndex(c => /employee\s*id/i.test(c))]); if(!e || e.companyId !== st.coId || !canRoster(e)){ if(String(r[0]||"").trim()) who++; continue; }
+    for(const r of rows.slice(h + 1)){ const e = empByNo(r[head.findIndex(c => /employee\s*id/i.test(c))]); if(!e || e.office !== st.off || !canRoster(e)){ if(String(r[0]||"").trim()) who++; continue; }
       colDate.forEach((d, j) => { if(!d) return; const c = String(r[j] || "").trim().toUpperCase(); if(!c){ return; } const v = byCode[c]; if(!v){ bad++; return; } rsSet(st.key, e.id, d.slice(8,10), v); n++; }); }
-    render(); toast(`${n} cells read${bad ? ` · ${bad} unknown codes skipped` : ""}${who ? ` · ${who} rows not in ${coById(st.coId)?.code}` : ""}. Check and press Save roster.`);
+    render(); toast(`${n} cells read${bad ? ` · ${bad} unknown codes skipped` : ""}${who ? ` · ${who} rows not in ${st.off}` : ""}. Check and press Save roster.`);
   } catch(e){ toast("This file couldn't be read."); }
 }
 /* dashboard: the next 7 days for a shift worker */
 function myShiftCard(m){
   if(!usesShift(m)) return ""; const t = today(), days = Array.from({length:7}, (_, i) => addDays(t, i));
   return card("My shifts", "cal", "c3", `<div class="card-b row" style="gap:8px;flex-wrap:wrap">${days.map(d => { const r = rosterOf(m, d);
-    return `<div class="rs-day ${d === t ? "today" : ""}"><span class="small muted">${DOWL[parse(d).getDay()].slice(0,3)} ${Number(d.slice(8))}</span>${r === "off" ? `<b class="muted">OFF</b>` : r ? `${shiftChip(r)}<span class="small">${esc(r.start)}–${esc(r.end)}</span>` : `<span class="small muted">—</span>`}</div>`; }).join("")}</div>`,
+    return `<div class="rs-day ${d === t ? "today" : ""}"><span class="small muted">${DOWL[parse(d).getDay()].slice(0,3)} ${Number(d.slice(8))}</span>${r === "off" ? `<b class="muted">OFF</b>` : r ? `${shiftChip(r)}<span class="small">${esc(shiftHours(r))}</span>` : `<span class="small muted">—</span>`}</div>`; }).join("")}</div>`,
     `<button class="btn link" type="button" data-act="go" data-v="roster">Schedule ${ic("right")}</button>`);
 }
 function hoursSettings(ro){
-  const cos = COS(); if(!cos.length) return "";
-  return `<div class="card-h" style="border-top:1px solid var(--line)"><span class="tile c3">${ic("clock")}</span><h2>Working hours per company (PT)</h2></div>
-    <div class="card-b stack"><p class="muted" style="margin:0">Each PT works <b>office hours</b> (the general hours above, or its own) or <b>shifts</b>. For shifts, HR defines the shifts here and plans who works when in <b>Attendance → Shift Roster</b>; late arrival, early leave and overtime are then counted from each person's shift, night shifts that end the next morning count as one shift, and public holidays are normal working days when the roster says so. Single employees can be set differently on their profile (Working hours).</p>
-    ${cos.map((co, i) => { const cs = coSched(co), mode = cs.mode === "shift" ? "shift" : cs.mode === "office" ? "office" : "", list = SHIFTS(co.id);
-      return `<div class="card" style="box-shadow:none"><div class="card-b stack" style="gap:12px"><div class="row" style="gap:12px;align-items:center"><b style="flex:1">${esc(co.name)} <span class="muted" style="font-weight:400">· ${esc(co.code)}</span></b>
-          <label class="f" style="margin:0;min-width:260px"><span>Working hours</span><select data-cfg="companies.${i}.schedule.mode" ${ro?"disabled":""}><option value="" ${!mode?"selected":""}>Office hours — general (${esc(sched().start)}–${esc(sched().end)})</option><option value="office" ${mode==="office"?"selected":""}>Office hours — own for this PT</option><option value="shift" ${mode==="shift"?"selected":""}>Shifts (roster)</option></select></label></div>
-        ${mode === "office" ? `<div class="fields"><label class="f"><span>Work starts</span><input type="time" data-cfg="companies.${i}.schedule.start" value="${esc(cs.start || sched().start)}" ${ro?"disabled":""}></label>
-            <label class="f"><span>Work ends</span><input type="time" data-cfg="companies.${i}.schedule.end" value="${esc(cs.end || sched().end)}" ${ro?"disabled":""}></label>
-            <label class="f"><span>Grace (minutes)</span><input type="number" min="0" max="120" data-cfg="companies.${i}.schedule.grace" value="${Number(cs.grace ?? sched().grace)||0}" ${ro?"disabled":""}></label>
-            <label class="f"><span>Standard break (minutes)</span><input type="number" min="0" max="240" data-cfg="companies.${i}.schedule.breakMin" value="${Number(cs.breakMin ?? sched().breakMin ?? 60)}" ${ro?"disabled":""}></label></div>
-          <div class="row">${[1,2,3,4,5,6,0].map(w => `<label class="chk"><input type="checkbox" data-cowd="${i}" data-w="${w}" ${(cs.workdays || sched().workdays || []).includes(w)?"checked":""} ${ro?"disabled":""}><span>${DOWL[w].slice(0,3)}</span></label>`).join("")}</div>` : ""}
+  const offs = cfg().offices || []; if(!offs.length) return "";
+  return `<div class="card-h" style="border-top:1px solid var(--line)"><span class="tile c3">${ic("clock")}</span><h2>Working hours per office</h2></div>
+    <div class="card-b stack"><p class="muted" style="margin:0">Each office works <b>office hours</b> (the general hours above, or its own) or <b>shifts</b>. For shifts, HR defines the shifts here and plans who works when in <b>Shift Roster</b>; late arrival, early leave and overtime are then counted from each person's shift, night shifts that end the next morning count as one shift, and public holidays are normal working days when the roster says so. Single employees can be set differently on their profile (Working hours). Offices are added in Settings → Organization.</p>
+    ${offs.map(o => { const os = offSched(o), mode = os.mode === "shift" ? "shift" : os.mode === "office" ? "office" : "", list = SHIFTS(o), n = E().filter(e => e.office === o && e.status !== "Resigned").length, P = `officeHours.${o}`;
+      return `<div class="card" style="box-shadow:none"><div class="card-b stack" style="gap:12px"><div class="row" style="gap:12px;align-items:center"><b style="flex:1">${esc(o)} <span class="muted" style="font-weight:400">· ${n} employee${n === 1 ? "" : "s"}</span></b>
+          <label class="f" style="margin:0;min-width:260px"><span>Working hours</span><select data-cfg="${esc(P)}.mode" ${ro?"disabled":""}><option value="" ${!mode?"selected":""}>Office hours — general (${esc(sched().start)}–${esc(sched().end)})</option><option value="office" ${mode==="office"?"selected":""}>Office hours — own for this office</option><option value="shift" ${mode==="shift"?"selected":""}>Shifts (roster)</option></select></label></div>
+        ${mode === "office" ? `<div class="fields"><label class="f"><span>Work starts</span><input type="time" data-cfg="${esc(P)}.start" value="${esc(os.start || sched().start)}" ${ro?"disabled":""}></label>
+            <label class="f"><span>Work ends</span><input type="time" data-cfg="${esc(P)}.end" value="${esc(os.end || sched().end)}" ${ro?"disabled":""}></label>
+            <label class="f"><span>Grace (minutes)</span><input type="number" min="0" max="120" data-cfg="${esc(P)}.grace" value="${Number(os.grace ?? sched().grace)||0}" ${ro?"disabled":""}></label>
+            <label class="f"><span>Standard break (minutes)</span><input type="number" min="0" max="240" data-cfg="${esc(P)}.breakMin" value="${Number(os.breakMin ?? sched().breakMin ?? 60)}" ${ro?"disabled":""}></label></div>
+          <div class="row">${[1,2,3,4,5,6,0].map(w => `<label class="chk"><input type="checkbox" data-offwd="${esc(o)}" data-w="${w}" ${(os.workdays || sched().workdays || []).includes(w)?"checked":""} ${ro?"disabled":""}><span>${DOWL[w].slice(0,3)}</span></label>`).join("")}</div>` : ""}
         ${mode === "shift" ? `<div class="tw"><table class="t"><thead><tr><th>Code</th><th>Shift</th><th>Hours</th><th class="r">Break</th><th class="r">Grace</th><th></th></tr></thead><tbody>
-            ${list.map(x => `<tr><td>${shiftChip(x)}</td><td>${esc(x.name)}</td><td class="nw">${esc(x.start)}–${esc(x.end)}${toMin(x.end) <= toMin(x.start) ? ` <span class="small muted">(ends next day)</span>` : ""}</td><td class="r num">${Number(x.breakMin ?? 60)} min</td><td class="r num">${Number(x.grace)||0} min</td><td class="r">${ro ? "" : `<button class="btn link" type="button" data-act="shift-edit" data-id="${x.id}">Edit</button>`}</td></tr>`).join("") || `<tr><td colspan="6"><div class="empty">No shifts yet — add the shifts this PT uses (e.g. Pagi, Siang, Malam).</div></td></tr>`}</tbody></table></div>
-          ${ro ? "" : `<div><button class="btn sm" type="button" data-act="shift-new" data-v="${co.id}">${ic("plus")}Add shift</button></div>`}` : ""}</div></div>`; }).join("")}</div>`;
+            ${list.map(x => `<tr><td>${shiftChip(x)}</td><td>${esc(x.name)}</td><td class="nw">${esc(shiftHours(x))}${toMin(x.end) <= toMin(x.start) ? ` <span class="small muted">(ends next day)</span>` : ""}</td><td class="r num">${x.end1 && x.start2 ? "split" : `${Number(x.breakMin ?? 60)} min`}</td><td class="r num">${Number(x.grace)||0} min</td><td class="r">${ro ? "" : `<button class="btn link" type="button" data-act="shift-edit" data-id="${x.id}">Edit</button>`}</td></tr>`).join("") || `<tr><td colspan="6"><div class="empty">No shifts yet — add the shifts this office uses (e.g. Morning, Middle, Evening).</div></td></tr>`}</tbody></table></div>
+          ${ro ? "" : `<div><button class="btn sm" type="button" data-act="shift-new" data-v="${esc(o)}">${ic("plus")}Add shift</button></div>`}` : ""}</div></div>`; }).join("")}</div>`;
 }
 function mShift(){
-  const x = shiftById(S.modal.id) || {id:S.modal.nid || (S.modal.nid = uid("sh")), coId:S.modal.co, code:"", name:"", start:"07:00", end:"15:00", breakMin:60, grace:10, color:SH_COLORS[SHIFTS(S.modal.co).length % SH_COLORS.length]};
+  const x = shiftById(S.modal.id) || {id:S.modal.nid || (S.modal.nid = uid("sh")), office:S.modal.off, code:"", name:"", start:"07:00", end:"15:00", end1:"", start2:"", breakMin:60, grace:10, color:SH_COLORS[SHIFTS(S.modal.off).length % SH_COLORS.length]};
   const k = "shift-" + x.id, isNew = !shiftById(x.id), f = (n, l, type, more = "") => `<label class="f"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k, n, x[n] ?? ""))}" ${more}></label>`;
   const used = (S.R.roster || []).some(r => Object.values(r.days || {}).some(d => Object.values(d).includes(x.id)));
-  return `<form data-draft="${k}" data-submit="shift" data-id="${x.id}" novalidate><div class="md-h"><span class="tile c3">${ic("clock")}</span><h2>${isNew ? "New shift" : esc(x.name)} <span class="muted" style="font-weight:400">· ${esc(coById(x.coId)?.code || "")}</span></h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  return `<form data-draft="${k}" data-submit="shift" data-id="${x.id}" novalidate><div class="md-h"><span class="tile c3">${ic("clock")}</span><h2>${isNew ? "New shift" : esc(x.name)} <span class="muted" style="font-weight:400">· ${esc(x.office || "")}</span></h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b"><div class="fields">${f("code","Code (on the roster)","text",'maxlength="3" placeholder="P"')}${f("name","Name","text",'placeholder="Pagi"')}
-    ${f("start","Starts","time")}${f("end","Ends","time")}${f("breakMin","Break (minutes)","number",'min="0" max="240"')}${f("grace","Grace before late (minutes)","number",'min="0" max="120"')}
+    ${f("start","Starts","time")}${f("end","Ends","time")}${f("breakMin","Break (minutes)","number",'min="0" max="240"')}
+    ${f("end1","Split shift — first part ends (optional)","time")}${f("start2","Split shift — second part starts (optional)","time")}${f("grace","Grace before late (minutes)","number",'min="0" max="120"')}
     <label class="f"><span>Colour</span><select name="color">${SH_COLORS.map(c => `<option value="${c}" ${dv(k,"color",x.color)===c?"selected":""} style="color:${c}">● ${c}</option>`).join("")}</select></label></div>
-    <p class="small muted">A shift that ends earlier than it starts (e.g. 23:00–07:00) ends the next morning; its scans are counted on the day it starts.</p>
+    <p class="small muted">A shift that ends earlier than it starts (e.g. 23:00–07:00 or 15:00–00:00) ends the next day; its scans are counted on the day it starts. For a split shift (e.g. 06:00–12:00 and 21:30–22:30) set Starts 06:00, Ends 22:30 and the two split times — the time in between counts as the break.</p>
     ${S.ui.shiftErr ? `<ul class="errs"><li>${esc(S.ui.shiftErr)}</li></ul>` : ""}</div>
   <div class="md-f">${isNew ? "" : `<button class="btn" type="button" data-act="shift-del" data-id="${x.id}">${ic("trash")}${used ? "Archive" : "Delete"}</button>`}<span style="flex:1"></span><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save</button></div></form>`;
 }
 async function saveShift(id){
-  const k = "shift-" + id, x0 = shiftById(id) || {id, coId:S.modal.co}, x = Object.assign({}, x0);
-  for(const n of ["code","name","start","end","color"]) x[n] = String(dv(k, n, x0[n] ?? (n === "start" ? "07:00" : n === "end" ? "15:00" : n === "color" ? SH_COLORS[SHIFTS(x.coId).length % SH_COLORS.length] : "")) || "").trim();
-  x.code = x.code.toUpperCase().slice(0, 3); x.breakMin = Math.max(0, Math.min(240, Number(dv(k,"breakMin",x0.breakMin ?? 60)) || 0)); x.grace = Math.max(0, Math.min(120, Number(dv(k,"grace",x0.grace ?? 10)) || 0));
+  const k = "shift-" + id, x0 = shiftById(id) || {id, office:S.modal.off}, x = Object.assign({}, x0); delete x.coId;
+  for(const n of ["code","name","start","end","end1","start2","color"]) x[n] = String(dv(k, n, x0[n] ?? (n === "start" ? "07:00" : n === "end" ? "15:00" : n === "color" ? SH_COLORS[SHIFTS(x.office).length % SH_COLORS.length] : "")) || "").trim();
+  x.code = x.code.toUpperCase().slice(0, 3); x.breakMin = Math.max(0, Math.min(900, Number(dv(k,"breakMin",x0.breakMin ?? 60)) || 0)); x.grace = Math.max(0, Math.min(120, Number(dv(k,"grace",x0.grace ?? 10)) || 0));
   if(!x.code || !x.name || !/^\d\d:\d\d$/.test(x.start) || !/^\d\d:\d\d$/.test(x.end)){ S.ui.shiftErr = "Code, name, start and end are required."; renderModal(); return; }
-  if(x.code === "OFF" || SHIFTS(x.coId).some(o => o.id !== x.id && o.code === x.code)){ S.ui.shiftErr = `The code ${x.code} is already used in this PT.`; renderModal(); return; }
+  if(!!x.end1 !== !!x.start2){ S.ui.shiftErr = "For a split shift fill in both split times, or leave both empty."; renderModal(); return; }
+  if(x.end1){ const [a, b] = shiftSpan(x), at = t => { let m = toMin(t); if(m < a) m += 1440; return m; }, e1 = at(x.end1), s2 = at(x.start2);
+    if(!(a < e1 && e1 < s2 && s2 < b)){ S.ui.shiftErr = "The split times must fall between the start and the end, first part ending before the second starts."; renderModal(); return; }
+    x.breakMin = s2 - e1; }
+  else { delete x.end1; delete x.start2; }
+  if(x.code === "OFF" || SHIFTS(x.office).some(o => o.id !== x.id && o.code === x.code)){ S.ui.shiftErr = `The code ${x.code} is already used in ${x.office}.`; renderModal(); return; }
   const list = (cfg().shifts || []).filter(o => o.id !== x.id).concat([x]); S.ui.shiftErr = ""; S.modal = null; delete S.drafts[k];
   await setCfg("shifts", list);
 }
@@ -5019,7 +5028,7 @@ document.addEventListener("click", async ev => {
     case "rs-week": { const st = rsState(); for(const e of st.people.filter(canRoster)) st.dds.forEach((d, i) => { if(i < 7) return; const v = st.val(e.id, st.dds[i % 7]); if(v) rsSet(st.key, e.id, d.slice(8,10), v); }); render(); toast("Week 1 repeated — check and Save roster."); return; }
     case "rs-copy": { const st = rsState(); let n = 0; for(const e of st.people.filter(canRoster)) for(const d of st.dds){ const src = addDays(d, -28), v = rosterDoc(e.id, src.slice(0,7))?.days?.[src.slice(8,10)]; if(v){ rsSet(st.key, e.id, d.slice(8,10), v); n++; } }
       render(); toast(n ? `${n} days copied from 4 weeks earlier — check and Save roster.` : "Nothing to copy from last month."); return; }
-    case "shift-new": S.ui.shiftErr = ""; S.modal = {kind:"shift", co:v}; renderModal(); return;
+    case "shift-new": S.ui.shiftErr = ""; S.modal = {kind:"shift", off:v}; renderModal(); return;
     case "shift-edit": S.ui.shiftErr = ""; S.modal = {kind:"shift", id}; renderModal(); return;
     case "shift-del": { const x = shiftById(id); if(!x) return; const used = (S.R.roster || []).some(r => Object.values(r.days || {}).some(d => Object.values(d).includes(id)));
       S.modal = null; await setCfg("shifts", (cfg().shifts || []).map(o => o.id === id ? Object.assign({}, o, {archived:true}) : o).filter(o => used || o.id !== id)); return; }
@@ -5112,7 +5121,6 @@ document.addEventListener("change", async ev => {
   if(t.id === "dformer"){ S.ui.dformer = t.checked; render(); return; }
   if(t.id === "doff"){ S.ui.doff = t.value; render(); return; }
   if(t.id === "dco"){ S.ui.dco = t.value; render(); return; }
-  if(t.id === "rs-co"){ S.ui.rsCo = t.value; render(); return; }
   if(t.id === "rs-off"){ S.ui.rsOff = t.value; render(); return; }
   if(t.id === "rs-import"){ const f = t.files?.[0]; t.value = ""; if(f && rsState().edit) await rsImport(f); return; }
   if(t.dataset?.coLogo !== undefined){ const f = t.files?.[0]; if(f) try { await setCfg(`companies.${Number(t.dataset.coLogo)}.logo`, await uploadImage(f, {logo:true})); } catch(err){ toast("This image couldn't be read. Try another file."); } return; }
@@ -5157,8 +5165,8 @@ document.addEventListener("change", async ev => {
     return updateJobs(JOBS().map(j => j.name === old ? Object.assign({}, j, {name:nv}) : j), e => e.jobLevel === old ? Object.assign(clone(e), {jobLevel:nv}) : null, `Renamed to “${nv}”.`); }
   if(t.dataset.jobacc !== undefined){ const name = t.dataset.jobacc, list = JOBS().map(j => j.name === name ? Object.assign({}, j, {access:t.value}) : j); S.config = Object.assign(clone(cfg()), {jobLevels:list});
     return updateJobs(list, e => { if(e.jobLevel !== name || e.role === "hrd") return null; const r = roleFor(name, false); return r !== e.role ? Object.assign(clone(e), {role:r}) : null; }, `Access for ${name} updated.`); }
-  if(t.dataset.cowd !== undefined){ const i = Number(t.dataset.cowd), w = Number(t.dataset.w), cur = coSched(COS()[i]).workdays || sched().workdays || [];
-    await setCfg(`companies.${i}.schedule.workdays`, t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
+  if(t.dataset.offwd !== undefined){ const o = t.dataset.offwd, w = Number(t.dataset.w), cur = offSched(o).workdays || sched().workdays || [];
+    await setCfg(`officeHours.${o}.workdays`, t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.dataset.wd){ const w = Number(t.dataset.wd), cur = sched().workdays || []; await setCfg("schedule.workdays", t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.classList.contains("flow-add") && t.value){ await setCfg("flows."+t.dataset.k, (cfg().flows[t.dataset.k]||[]).concat([t.value])); return; }
   if(t.dataset.machf){ const [id, f] = t.dataset.machf.split("|"); if(!["fmt","office"].includes(f)) return; return setCfg("machines", MACHINES().map(m => m.id === id ? Object.assign({}, m, {[f]:t.value}) : m)); }

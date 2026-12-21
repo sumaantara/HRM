@@ -73,7 +73,7 @@ A tablet at each office entrance opens **`kiosk.html`** and records attendance b
 
 ONEderland Enterprise has several PTs (PT Satu Impian Bersama · SIB, PT Satu Sumber Daya · SSD, PT Biro Perjalanan Wisata Bali Rama · BR), set up in Settings → Company. Each employee belongs to one PT, Employee IDs are numbered per PT (SIB-0001 …), payslips use the PT's letterhead and stamp (Payroll → Payslip layout → Per company), and announcements go to all PTs or to chosen ones. One HR team and one payroll run cover all PTs; reports can be filtered by PT.
 
-Working hours are set per PT in Settings → Attendance: office hours (general or the PT's own) or **shifts**. For shifts HR defines the shifts (e.g. Pagi 07–15, Siang 15–23, Malam 23–07) and plans them in **Attendance → Shift Roster** (click/drag, repeat week 1, copy last month, Excel import/export). Late, early leave, overtime and leave days then follow each person's roster, night shifts count as one shift, public holidays are normal days for shift workers, and staff see their shifts on the dashboard and in My Schedule.
+Working hours are set per office in Settings → Attendance: office hours (general or the office's own) or **shifts**. For shifts HR defines the office's shifts (e.g. Morning 06–15, Middle 11–20, Evening 14–23, split shifts like 06–12 / 21:30–22:30) and plans them in **Attendance → Shift Roster** (click/drag, repeat week 1, copy last month, Excel import/export). Late, early leave, overtime and leave days then follow each person's roster, night shifts count as one shift, public holidays are normal days for shift workers, and staff see their shifts on the dashboard and in My Schedule.
 
 ### Holidays, cuti bersama and attendance machines
 
