@@ -228,15 +228,24 @@ function resolveApprover(r, e){
   if(r.startsWith("job:")){ const holders = activeE().filter(x => x.jobLevel === r.slice(4) && x.id !== e.id);
     return holders.find(x => x.division === e.division) || holders.find(x => x.office === e.office) || holders[0]; }
   if(r === "hrd") return hrdApprover(e);
+  if(r === "gm") return gmApprover(e);
   return byRole(r);
 }
 /* the HRD approval step goes to ONE person: the chosen HRD approver (Settings → Approval Flows), by default the head of HR
    (the HRD who doesn't report to another HRD). The backup takes over when the approver is the one applying or has left. */
-const hrdHead = () => { const h = activeE().filter(x => x.role === "hrd"); return h.find(x => !h.some(y => y.id === x.supervisorId)) || h[0] || null; };
+const hrdHead = () => { const all = activeE().filter(x => x.role === "hrd"), h = all.filter(x => jobAccess(jobOf(x)) !== "gm").length ? all.filter(x => jobAccess(jobOf(x)) !== "gm") : all; return h.find(x => !h.some(y => y.id === x.supervisorId)) || h[0] || null; };   // a GM with HRD access is not the head of HR
 function hrdApprover(e){
   const ok = x => x && x.status !== "Resigned" && x.id !== e?.id;
   const main = emp(cfg().hrdApprover) || hrdHead(), back = emp(cfg().hrdBackup);
-  return [main, back].find(ok) || activeE().find(x => x.role === "hrd" && ok(x)) || null;
+  const below = new Set(e ? teamAll(e.id).map(x => x.id) : []);   // never someone who reports to the requester
+  const pick = f => [main, back].find(x => ok(x) && f(x)) || activeE().find(x => x.role === "hrd" && ok(x) && f(x));
+  return pick(x => !below.has(x.id)) || pick(() => true) || null;   // the top of the company (GM) is still approved by HR
+}
+/* the General Manager step: the GM chosen in Settings → Approval Flows, otherwise the first person whose job level has GM access */
+const gmList = () => activeE().filter(x => !x.system && (x.role === "gm" || jobAccess(jobOf(x)) === "gm"));
+function gmApprover(e){
+  const ok = x => x && x.status !== "Resigned" && x.id !== e?.id;
+  return [emp(cfg().gmApprover)].concat(gmList()).find(ok) || null;
 }
 async function reassignHrdSteps(){
   let n = 0;
@@ -249,10 +258,20 @@ async function reassignHrdSteps(){
   }
   if(n){ audit("hrd_steps_reassigned", `${n} request(s)`, ""); toast(`${n} waiting request(s) moved to the new HRD approver.`); }
 }
+/* approval flows per requester group (Settings → Approval Flows):
+   staff — config.flows (default: direct supervisor → HRD)
+   lead  — supervisors & managers (job level with Supervisor / Manager access): config.flowsLead (default: HRD → General Manager)
+   nosup — anyone without an active direct supervisor, e.g. a division that has no supervisor yet: config.flowsNoSup (default: HRD → GM) */
+const FLOW_GROUPS = [["staff","Staff","flows","Employees with a direct supervisor."],["lead","Supervisor & Manager","flowsLead","Requests of people whose job level has Supervisor or Manager access."],["nosup","No supervisor (backup)","flowsNoSup","Used when the requester has no active direct supervisor — e.g. a division without a supervisor yet."]];
+const flowTypes = () => ["wfh"].concat(Object.keys(LT()));
+const flowsOf = g => { const key = (FLOW_GROUPS.find(x => x[0] === g) || FLOW_GROUPS[0])[2], f = cfg()[key];
+  return g === "staff" ? (f || {}) : Object.fromEntries(flowTypes().map(t => [t, f?.[t] || ["hrd","gm"]])); };
+const isLeadEmp = e => ["supervisor","manager"].includes(jobAccess(jobOf(e))) || (!jobAccess(jobOf(e)) && e?.role === "supervisor");
+const flowGroup = e => { if(isLeadEmp(e)) return "lead"; const s = emp(e?.supervisorId); return !s || s.status === "Resigned" || s.id === e.id ? "nosup" : "staff"; };
 function buildSteps(e, flowKey){
-  const flow = cfg().flows[flowKey] || ["supervisor","hrd"], steps = [], seen = new Set([e.id]);
+  const g = flowGroup(e), flow = flowsOf(g)[flowKey] || (g === "staff" ? ["supervisor","hrd"] : ["hrd","gm"]), steps = [], seen = new Set([e.id]);
   for(const r of flow){ const a = resolveApprover(r, e); if(a && !seen.has(a.id)){ seen.add(a.id); steps.push({role:r, label:apLabel(r), approverId:a.id, status:"waiting", note:"", at:null}); } }
-  if(!steps.length){ const a = [hrdApprover(e), byRole("gm")].find(x => x && x.id !== e.id); if(a) steps.push({role:a.role, label:APPROVERS[a.role], approverId:a.id, status:"waiting", note:"", at:null}); }
+  if(!steps.length){ const a = [hrdApprover(e), gmApprover(e)].find(x => x && x.id !== e.id); if(a) steps.push({role:a.role, label:APPROVERS[a.role], approverId:a.id, status:"waiting", note:"", at:null}); }
   return steps;
 }
 /* Fixed-term contracts are flagged from N months before the end (setting, default 6) so HR has time for the
@@ -389,7 +408,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.27.0", SCHEMA = 2;
+const APP_VERSION = "4.28.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -4581,15 +4600,20 @@ function vSettings(){
     const hrdCard = `<div class="card-b stack" style="border-bottom:1px solid var(--line)"><h3 class="sub" style="margin:0">Who approves the “HRD” step</h3>
       <p class="muted" style="margin:0">Every “HRD” step goes to one person. Leave it on automatic to use the head of HR (the HRD who doesn't report to another HRD)${head ? ` — now <b>${esc(head.name)}</b>` : ""}.</p>
       <div class="fields"><label class="f"><span>HRD approver</span><select data-cfg="hrdApprover" ${ro ? "disabled" : ""}><option value="">Automatic — head of HR${head ? ` (${esc(head.name)})` : ""}</option>${hrds.map(x => `<option value="${x.id}" ${cfg().hrdApprover === x.id ? "selected" : ""}>${esc(x.name)} · ${esc(x.position)}</option>`).join("")}</select></label>
-        <label class="f"><span>Backup approver</span><select data-cfg="hrdBackup" ${ro ? "disabled" : ""}><option value="">None — another HRD</option>${activeE().filter(x => x.id !== cur?.id && (x.role === "hrd" || x.role === "gm" || x.admin)).map(x => `<option value="${x.id}" ${cfg().hrdBackup === x.id ? "selected" : ""}>${esc(x.name)} · ${esc(x.position)}</option>`).join("")}</select><small>Used when the HRD approver applies for leave themselves, or has left.</small></label></div>
+        <label class="f"><span>Backup approver</span><select data-cfg="hrdBackup" ${ro ? "disabled" : ""}><option value="">None — another HRD</option>${activeE().filter(x => x.id !== cur?.id && (x.role === "hrd" || x.role === "gm" || x.admin)).map(x => `<option value="${x.id}" ${cfg().hrdBackup === x.id ? "selected" : ""}>${esc(x.name)} · ${esc(x.position)}</option>`).join("")}</select><small>Used when the HRD approver applies for leave themselves, or has left.</small></label>
+        <label class="f"><span>General Manager approver</span><select data-cfg="gmApprover" ${ro ? "disabled" : ""}><option value="">Automatic${gmList()[0] ? ` — ${esc(gmList()[0].name)}` : ""}</option>${gmList().map(x => `<option value="${x.id}" ${cfg().gmApprover === x.id ? "selected" : ""}>${esc(x.name)} · ${esc(x.position || "")}</option>`).join("")}</select><small>Who approves the “General Manager” step. Choices: everyone with a General Manager job level.</small></label></div>
       ${hrds.length > 1 ? `<p class="small muted" style="margin:0">Other HRD staff (${esc(hrds.filter(x => x.id !== cur?.id).map(x => x.name).join(", "))}) keep their HRD access but don't receive approval requests.</p>` : ""}</div>`;
-    body = hrdCard + `<div class="card-b"><p class="muted">Each request goes through the steps in order. A step is skipped if it would be the requester themselves or the same person as an earlier step. Changes apply to new requests; requests already in progress keep their flow.</p></div>
-    <div class="tw"><table class="t rt"><thead><tr><th>Request type</th><th>Approval steps</th></tr></thead><tbody>${rows.map(([k,l]) => { const f = cfg().flows[k] || [];
-      const avail = Object.keys(APPROVERS).concat(JOBS().filter(j => j.access !== "gm" && j.access !== "staff").map(j => "job:" + j.name)).filter(a => !f.includes(a));
+    const G = FLOW_GROUPS.find(x => x[0] === S.ui.flowG) || FLOW_GROUPS[0], FL = flowsOf(G[0]), cnt = g => activeE().filter(x => !x.system && flowGroup(x) === g).length;
+    const noSup = activeE().filter(x => !x.system && flowGroup(x) === "nosup");
+    body = hrdCard + `<div class="card-b stack"><p class="muted" style="margin:0">Each request goes through the steps in order. A step is skipped if it would be the requester themselves or the same person as an earlier step. Changes apply to new requests; requests already in progress keep their flow.</p>
+      <div class="tabs" role="tablist" style="padding:0">${FLOW_GROUPS.map(([g, l]) => `<button type="button" role="tab" data-act="flow-g" data-v="${g}" aria-selected="${G[0] === g}">${esc(l)} <span class="tag">${cnt(g)}</span></button>`).join("")}</div>
+      <p class="small muted" style="margin:0">${esc(G[3])}${G[0] === "nosup" && noSup.length ? ` Now: ${noSup.slice(0, 8).map(x => esc(x.name)).join(", ")}${noSup.length > 8 ? ` +${noSup.length - 8}` : ""}.` : ""}</p></div>
+    <div class="tw"><table class="t rt"><thead><tr><th>Request type</th><th>Approval steps</th></tr></thead><tbody>${rows.map(([k,l]) => { const f = FL[k] || [];
+      const avail = Object.keys(APPROVERS).filter(a => G[0] === "staff" || a !== "supervisor" || G[0] === "lead").concat(JOBS().filter(j => j.access !== "gm" && j.access !== "staff").map(j => "job:" + j.name)).filter(a => !f.includes(a));
       return `<tr><td class="wide"><b style="font-weight:600">${esc(l)}</b><br><span class="small muted">${f.length} layer${f.length===1?"":"s"}</span></td><td class="wide"><div class="flow-row">${f.map((a,i) => `${i?`<span class="arrow">${ic("right")}</span>`:""}<span class="flow-step">${i+1}. ${esc(apLabel(a))}${ro?"":`
-        ${i>0?`<button type="button" data-act="flow-mv" data-k="${k}" data-i="${i}" data-v="-1" aria-label="Move earlier">${ic("left")}</button>`:""}${i<f.length-1?`<button type="button" data-act="flow-mv" data-k="${k}" data-i="${i}" data-v="1" aria-label="Move later">${ic("right")}</button>`:""}
-        ${f.length>1?`<button type="button" data-act="flow-rm" data-k="${k}" data-i="${i}" aria-label="Remove step">${ic("x")}</button>`:""}`}</span>`).join("")}
-        ${!ro && avail.length ? `<select class="flow-add" data-k="${k}" aria-label="Add approval step" style="width:auto;min-height:32px;padding:4px 8px"><option value="">+ Add step</option>${avail.map(a => `<option value="${esc(a)}">${esc(apLabel(a))}${a.startsWith("job:")?" (job level)":""}</option>`).join("")}</select>` : ""}</div></td></tr>`; }).join("")}</tbody></table></div>`;
+        ${i>0?`<button type="button" data-act="flow-mv" data-g="${G[0]}" data-k="${k}" data-i="${i}" data-v="-1" aria-label="Move earlier">${ic("left")}</button>`:""}${i<f.length-1?`<button type="button" data-act="flow-mv" data-g="${G[0]}" data-k="${k}" data-i="${i}" data-v="1" aria-label="Move later">${ic("right")}</button>`:""}
+        ${f.length>1?`<button type="button" data-act="flow-rm" data-g="${G[0]}" data-k="${k}" data-i="${i}" aria-label="Remove step">${ic("x")}</button>`:""}`}</span>`).join("")}
+        ${!ro && avail.length ? `<select class="flow-add" data-g="${G[0]}" data-k="${k}" aria-label="Add approval step" style="width:auto;min-height:32px;padding:4px 8px"><option value="">+ Add step</option>${avail.map(a => `<option value="${esc(a)}">${esc(apLabel(a))}${a.startsWith("job:")?" (job level)":""}</option>`).join("")}</select>` : ""}</div></td></tr>`; }).join("")}</tbody></table></div>`;
   } else if(tab === "types"){
     body = `<div class="card-b"><p class="muted">Leave quota lives on each employee's profile. HRD sets how many days are added automatically when a contract is created or renewed: per PKWT contract, for a PKWTT contract if that is different (e.g. maternity 3 months), for staff on the Australian public-holiday calendar if different (e.g. annual 16), and for probation. At a renewal the unused days of a type are <b>carried over</b> only if “Carry over” is ticked (Annual Leave); the other types start fresh. Types without “Limit by quota” have no balance, e.g. Unpaid Leave. Changes save when you leave a field.</p>
       <p class="small muted" style="margin-top:6px">HRD sets the quota columns. Admin sets the leave type structure (name, quota limit, counting, paid, document, eligibility, active).</p></div>
@@ -4690,7 +4714,7 @@ function vSettings(){
     ${ro && isHR() ? `<div class="card-b" style="padding-bottom:0"><div class="note">${ic("info")}<div>This section is managed by the Admin. You can view it but not change it.</div></div></div>` : ""}${body}</section>`;
 }
 /* Who may change which settings: Admin owns system structure; HRD owns HR policy. */
-const ADMIN_CFG = /^companies\.\d+\.(name|code|logo|address|npwp)$|^companies$|^(company|jobLevels|offices|divisions|departments|flows|hrdApprover|hrdBackup|email|system|timezone|schemaVersion|signingSince)(\.|$)|^leaveTypes\.[^.]+\.(name|track|unit|paid|doc|gender|active)$/;
+const ADMIN_CFG = /^companies\.\d+\.(name|code|logo|address|npwp)$|^companies$|^(company|jobLevels|offices|divisions|departments|flows|flowsLead|flowsNoSup|hrdApprover|gmApprover|hrdBackup|email|system|timezone|schemaVersion|signingSince)(\.|$)|^leaveTypes\.[^.]+\.(name|track|unit|paid|doc|gender|active)$/;
 const canCfg = path => isAdmin() || (isHR() && !ADMIN_CFG.test(path));
 async function setCfg(path, value){
   if(!canCfg(path)){ toast(ADMIN_CFG.test(path) ? "Only Admin can change this setting." : "Only HRD can change this setting."); render(); return; }
@@ -5342,8 +5366,9 @@ document.addEventListener("click", async ev => {
     case "rem-done": case "rem-undo": { const r = S.D.reminders.find(x => x.id === id); if(r) await run(() => store.put("reminders", Object.assign(clone(r), {done: act === "rem-done"})), act === "rem-done" ? "Marked as done." : "Reminder reopened."); return; }
     case "rem-del": if(S.ui.delRem !== id){ S.ui.delRem = id; toast("Tap delete again to remove this reminder."); setTimeout(() => { if(S.ui.delRem === id) S.ui.delRem = null; }, 4000); return; }
       S.ui.delRem = null; await run(() => store.del("reminders", id), "Reminder deleted."); return;
-    case "flow-mv": if(!isAdmin()) return; { const f = clone(cfg().flows[b.dataset.k]), i = Number(b.dataset.i), j = i + Number(v); [f[i], f[j]] = [f[j], f[i]]; await setCfg("flows."+b.dataset.k, f); return; }
-    case "flow-rm": if(!isAdmin()) return; { const f = clone(cfg().flows[b.dataset.k]); f.splice(Number(b.dataset.i), 1); await setCfg("flows."+b.dataset.k, f); return; }
+    case "flow-g": S.ui.flowG = v; render(); return;
+    case "flow-mv": if(!isAdmin()) return; { const g = b.dataset.g || "staff", key = FLOW_GROUPS.find(x => x[0] === g)[2], f = clone(flowsOf(g)[b.dataset.k] || []), i = Number(b.dataset.i), j = i + Number(v); [f[i], f[j]] = [f[j], f[i]]; await setCfg(key + "." + b.dataset.k, f); return; }
+    case "flow-rm": if(!isAdmin()) return; { const g = b.dataset.g || "staff", key = FLOW_GROUPS.find(x => x[0] === g)[2], f = clone(flowsOf(g)[b.dataset.k] || []); f.splice(Number(b.dataset.i), 1); await setCfg(key + "." + b.dataset.k, f); return; }
     case "mach-del": return setCfg("machines", MACHINES().filter(m => m.id !== id));
     case "mach-fill": return setCfg("machines", MACHINES().map(m => { const pr = presetOf(m); return pr ? Object.assign({}, m, {name:pr[0], fmt:pr[2]}, pr[3] ? {note:pr[3]} : {}) : m; }));
     case "mach-preset": { const add = MACHINE_PRESET.filter(([n]) => !MACHINES().some(m => presetOf(m)?.[0] === n)).map(([name, office, fmt, note]) => Object.assign({id:uid("m"), name, office, fmt}, note ? {note} : {}));
@@ -5461,7 +5486,7 @@ document.addEventListener("click", async ev => {
     case "wipe-sample": if(!realAdmin()) return; if(!S.ui.wipe){ S.ui.wipe = true; render(); setTimeout(() => { if(S.ui.wipe){ S.ui.wipe = false; render(); } }, 5000); return; }
       S.ui.wipe = false; await wipeSample(); return;
     case "job-del": if(!isAdmin()) return; { const n = E().filter(e => e.jobLevel === v).length; if(n){ toast(`${n} employee(s) still have the “${v}” level. Change them first.`); return; }
-      if(Object.values(cfg().flows).some(f => f.includes("job:" + v))){ toast(`“${v}” is used in an approval flow. Remove that step first.`); return; }
+      if(FLOW_GROUPS.some(([g]) => Object.values(flowsOf(g)).some(f => f.includes("job:" + v)))){ toast(`“${v}” is used in an approval flow. Remove that step first.`); return; }
       await setCfg("jobLevels", JOBS().filter(j => j.name !== v)); return; }
     case "org-del": if(!isAdmin()) return; { const kind = b.dataset.k, [label, field] = ORG[kind], n = E().filter(e => e[field] === v).length;
       if(n){ toast(`${n} employee(s) still use “${v}”. Move them first.`); return; } await setCfg(kind, (cfg()[kind]||[]).filter(x => x !== v)); return; }
@@ -5550,7 +5575,7 @@ document.addEventListener("change", async ev => {
     await run(async () => { await store.put("employees", e); audit("access_changed", e.name, `${t.dataset.access} ${t.checked ? "granted" : "removed"}`); }, `${e.name}: ${t.dataset.access === "admin" ? "Admin" : "HRD"} access ${t.checked ? "granted" : "removed"}.`); return; }
   if(t.dataset.org){ await renameOrg(t.dataset.org, t.dataset.old, t.value); return; }
   if(t.dataset.job !== undefined){ const old = t.dataset.job, nv = t.value.trim(); if(!nv || nv === old) return render(); if(JOBS().some(j => j.name === nv)){ toast(`“${nv}” already exists.`); return render(); }
-    const flows = clone(cfg().flows); for(const k in flows) flows[k] = flows[k].map(x => x === "job:" + old ? "job:" + nv : x); S.config = Object.assign(clone(cfg()), {flows});
+    const fx = {}; for(const [g, , key] of FLOW_GROUPS){ const fl = clone(flowsOf(g)); for(const k in fl) fl[k] = fl[k].map(x => x === "job:" + old ? "job:" + nv : x); fx[key] = fl; } S.config = Object.assign(clone(cfg()), fx);
     return updateJobs(JOBS().map(j => j.name === old ? Object.assign({}, j, {name:nv}) : j), e => e.jobLevel === old ? Object.assign(clone(e), {jobLevel:nv}) : null, `Renamed to “${nv}”.`); }
   if(t.dataset.jobacc !== undefined){ const name = t.dataset.jobacc, list = JOBS().map(j => j.name === name ? Object.assign({}, j, {access:t.value}) : j); S.config = Object.assign(clone(cfg()), {jobLevels:list});
     return updateJobs(list, e => { if(e.jobLevel !== name || e.role === "hrd") return null; const r = roleFor(name, false); return r !== e.role ? Object.assign(clone(e), {role:r}) : null; }, `Access for ${name} updated.`); }
@@ -5558,7 +5583,7 @@ document.addEventListener("change", async ev => {
   if(t.dataset.offwd !== undefined){ const o = t.dataset.offwd, w = Number(t.dataset.w), cur = offSched(o).workdays || sched().workdays || [];
     await setCfg(`officeHours.${o}.workdays`, t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.dataset.wd){ const w = Number(t.dataset.wd), cur = sched().workdays || []; await setCfg("schedule.workdays", t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
-  if(t.classList.contains("flow-add") && t.value){ await setCfg("flows."+t.dataset.k, (cfg().flows[t.dataset.k]||[]).concat([t.value])); return; }
+  if(t.classList.contains("flow-add") && t.value){ const g = t.dataset.g || "staff", key = FLOW_GROUPS.find(x => x[0] === g)[2]; await setCfg(key + "." + t.dataset.k, (flowsOf(g)[t.dataset.k] || []).concat([t.value])); return; }
   if(t.dataset.machf){ const [id, f] = t.dataset.machf.split("|"); if(!["fmt","office"].includes(f)) return; return setCfg("machines", MACHINES().map(m => m.id === id ? Object.assign({}, m, {[f]:t.value}) : m)); }
   if(t.dataset.holmode !== undefined){ const hs = clone(cfg().holidays || []), h = hs[Number(t.dataset.holmode)]; if(h && CB_MODES[t.value]){ h.mode = t.value; await setCfg("holidays", hs); } return; }
   if(t.dataset.cfg){ const val = t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" && t.placeholder ? "" : Number(t.value||0)) : t.value; await setCfg(t.dataset.cfg, val); if(/^hrd(Approver|Backup)$/.test(t.dataset.cfg) && canCfg(t.dataset.cfg)) await reassignHrdSteps(); return; }
