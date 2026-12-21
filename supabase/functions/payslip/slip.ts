@@ -97,19 +97,14 @@ export function buildSlip(d: SlipData): Uint8Array {
   txt("DATA KARYAWAN", M, y, { size: 7, bold: true, color: accent }); txt("EMPLOYEE", M + 74, y, { size: 7, color: muted });
   y += 8; hline(M, W - M, y);
   const colW = (W - 2 * M) / 2, LW = 84;
-  const left: [string, string][] = [["NIK / Nama", `${d.empNo} – ${d.name}`], ["Jabatan", d.position || "-"], ["Divisi", d.division || "-"], ["Departemen", d.dept || "-"]];
+  const left: [string, string][] = [["NIK / Nama", `${d.empNo} – ${d.name}`], ["Jabatan", d.position || "-"], ["Divisi", d.division || "-"]];   // Department retired in HRM 4.22
   const ten = tenure(d.joinDate, d.payDate);
   const right: [string, string][] = [["Status", d.status || "-"], ["Kantor", d.office || "-"], ["Tanggal Masuk", d.joinDate ? longDate(d.joinDate) : "-"], ["Masa Kerja", ten || "-"]];
   const info = (list: [string, string][], x: number) => list.forEach(([k, v], i) => { const yy = y + 16 + i * 15; txt(k, x, yy, { size: 8.5, color: muted }); txt(":", x + LW - 6, yy, { size: 8.5, color: muted }); txt(v, x + LW, yy, { size: 8.8, bold: i === 0, maxW: colW - LW - 12 }); });
   info(left, M); info(right, M + colW + 8);
   y += 16 + 4 * 15 - 4;
 
-  // ── attendance recap (from the HRM) ─────────────────────────────────────
-  if (d.attendance?.length) {
-    y += 10; const n = d.attendance.length, gap = 6, cw = (W - 2 * M - gap * (n - 1)) / n;
-    d.attendance.forEach(([k, v], i) => { const x = M + i * (cw + gap); rect(x, y, cw, 34, soft, 5); txt(v, x + cw / 2, y + 15, { size: 10.5, bold: true, align: "center" }); txt(k, x + cw / 2, y + 27, { size: 6.5, color: muted, align: "center", maxW: cw - 4 }); });
-    y += 34;
-  }
+  // (no attendance recap on the payslip — removed in HRM 4.26.1)
 
   // ── earnings / deductions ───────────────────────────────────────────────
   y += 18; const gutter = 16, tw = (W - 2 * M - gutter) / 2, RH = 17;

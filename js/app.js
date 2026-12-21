@@ -383,7 +383,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.26.0", SCHEMA = 2;
+const APP_VERSION = "4.26.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3499,7 +3499,7 @@ function buildPay(P){
     const prev = existing.find(x => x.empId === e.id);
     const no = (cno >= 0 && String(r[cno]).trim()) || prev?.no || `${++seq}/${c.prefix}/${ROMAN[m-1]}/${y}`;
     items.push({empId:e.id, period:P.period, payDate:P.payDate || `${P.period}-28`, no, division:cdiv >= 0 ? String(r[cdiv]).trim() : "", status:cst >= 0 ? String(r[cst]).trim() : "",
-      bank:bank && (bank.name || bank.account) ? bank : null, attendance:R0.has ? payAttPairs(R0.row) : [], income:inc, deduction:ded, gross, deductions:dd, takeHome:gross - dd, revised:!!prev, att:R0.has ? R0.row : null});
+      bank:bank && (bank.name || bank.account) ? bank : null, attendance:[],   /* no attendance recap on the payslip */ income:inc, deduction:ded, gross, deductions:dd, takeHome:gross - dd, revised:!!prev, att:R0.has ? R0.row : null});
   }
   if(!incCols) for(const k of c.income.concat(c.deduction)) if(col(k) < 0) warn.push(`Column “${k}” not found — treated as 0.`);
   return {items, problems, warn};
@@ -5441,7 +5441,7 @@ document.addEventListener("click", async ev => {
     case "pay-preview": { if(!isPayroll()) return; const R = buildPay(S.ui.payParse || {}); if(R.items[0]) await payPreview(R.items[0]); return; }
     case "pay-preview-sample": { if(!isPayroll()) return; const c = paySet(), e = activeE().find(x => !x.system && (!v || x.companyId === v)); if(!e){ toast(v ? "No employee in this PT yet." : "Add an employee first."); return; }
       const per = today().slice(0,7), [y, m] = per.split("-").map(Number);
-      await payPreview({empId:e.id, period:per, payDate:today(), no:`1/${c.prefix}/${ROMAN[m-1]}/${y}`, attendance:payAttPairs(payRecap(e, per).row), bank:{name:"BCA", account:"0000000000", holder:e.name}, income:c.income.map((k, i) => [k, i === 0 ? 10000000 : i === 1 ? 500000 : 0]), deduction:c.deduction.map((k, i) => [k, i === 0 ? 200000 : i === 1 ? 100000 : 0])}); return; }
+      await payPreview({empId:e.id, period:per, payDate:today(), no:`1/${c.prefix}/${ROMAN[m-1]}/${y}`, attendance:[], bank:{name:"BCA", account:"0000000000", holder:e.name}, income:c.income.map((k, i) => [k, i === 0 ? 10000000 : i === 1 ? 500000 : 0]), deduction:c.deduction.map((k, i) => [k, i === 0 ? 200000 : i === 1 ? 100000 : 0])}); return; }
     case "pay-publish": if(isPayroll() && !S.ui.payProgress) await payPublish(); return;
     case "slip-dl": { const x = (S.R.payslips || []).find(y => y.id === id); if(x) await downloadSlip(x); return; }
     case "wipe-sample": if(!realAdmin()) return; if(!S.ui.wipe){ S.ui.wipe = true; render(); setTimeout(() => { if(S.ui.wipe){ S.ui.wipe = false; render(); } }, 5000); return; }
