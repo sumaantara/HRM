@@ -411,7 +411,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.30.0", SCHEMA = 2;
+const APP_VERSION = "4.30.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3645,22 +3645,22 @@ function payRunsBody(){
 }
 function paySettingsBody(){
   const c = paySet(), u = S.ui.payImg || {};
-  const coKeys = COS().flatMap(co => ["letterhead","stamp"].map(f => `co:${co.id}:${f}`)), getK = k => k.startsWith("co:") ? (c.co || {})[k.split(":")[1]]?.[k.split(":")[2]] : c[k];
-  if(!S.ui.payImgLoaded && window.HRM){ S.ui.payImgLoaded = true; Promise.all(["letterhead","stamp","signature"].concat(coKeys).map(async k => [k, getK(k) ? await window.HRM.payAssetUrl(getK(k)).catch(() => "") : ""])).then(r => { S.ui.payImg = Object.fromEntries(r); render(); }); }
+  const coKeys = COS().flatMap(co => ["letterhead","stamp","footer"].map(f => `co:${co.id}:${f}`)), getK = k => k.startsWith("co:") ? (c.co || {})[k.split(":")[1]]?.[k.split(":")[2]] : c[k];
+  if(!S.ui.payImgLoaded && window.HRM){ S.ui.payImgLoaded = true; Promise.all(["letterhead","stamp","signature","footer"].concat(coKeys).map(async k => [k, getK(k) ? await window.HRM.payAssetUrl(getK(k)).catch(() => "") : ""])).then(r => { S.ui.payImg = Object.fromEntries(r); render(); }); }
   const t = (k, l, hint) => `<label class="f"><span>${l}</span><input type="text" data-payset="${k}" value="${esc(Array.isArray(c[k]) ? c[k].join(", ") : c[k] || "")}">${hint ? `<small>${hint}</small>` : ""}</label>`;
   const pic = (k, l, hint) => `<div class="f"><span>${l}</span><div class="pay-img">${u[k] ? `<img src="${esc(u[k])}" alt="${esc(l)}">` : `<span class="small muted">${k.startsWith("co:") ? "Not uploaded — the general one is used" : "Not uploaded"}</span>`}</div>
     <label class="btn sm" style="width:max-content"><input type="file" accept="image/png,image/jpeg" data-payimg="${k}" hidden>${ic("upload")}${getK(k) ? "Replace" : "Upload"}</label><small>${hint}</small></div>`;
-  const coBlock = COS().length ? `<h3 class="sub" style="margin:8px 0 0">Per company (PT)</h3><p class="small muted" style="margin:0">Same payslip format for everyone; the letterhead (kop), stamp (cap) and company name follow the employee's PT. Empty fields use the general ones above.</p>
+  const coBlock = COS().length ? `<h3 class="sub" style="margin:8px 0 0">Per company (PT)</h3><p class="small muted" style="margin:0">Same payslip format for everyone; the letterhead (kop), footer, stamp (cap) and company name follow the employee's PT. Empty fields use the general ones above.</p>
     ${COS().map(co => `<div class="card" style="box-shadow:none"><div class="card-b stack" style="gap:10px"><b>${esc(co.name)} <span class="muted" style="font-weight:400">· ${esc(co.code)}</span></b>
       <div class="fields"><label class="f"><span>Company name on the payslip</span><input type="text" data-payset="co:${co.id}:company" value="${esc((c.co||{})[co.id]?.company || "")}" placeholder="${esc(co.name)}"></label></div>
-      <div class="fields">${pic(`co:${co.id}:letterhead`, "Letterhead (kop)", "About 1300 × 260 px.")}${pic(`co:${co.id}:stamp`, "Company stamp (cap)", "PNG with a transparent background.")}</div>
+      <div class="fields">${pic(`co:${co.id}:letterhead`, "Letterhead (kop)", "About 1300 × 260 px.")}${pic(`co:${co.id}:footer`, "Footer", "Bottom banner, e.g. address and contacts — about 1300 × 160 px.")}${pic(`co:${co.id}:stamp`, "Company stamp (cap)", "PNG with a transparent background.")}</div>
       <div><button class="btn sm" type="button" data-act="pay-preview-sample" data-v="${co.id}">${ic("doc")}Preview a ${esc(co.code)} payslip</button></div></div></div>`).join("")}` : "";
   return `<div class="card-b stack"><div class="note">${ic("info")}<div>These details appear on every payslip. Images are stored privately — only payroll staff and the payslip generator can read them. Use PNG with a transparent background for the stamp and signature.</div></div>
     <div class="fields">${t("company","Company name","Shown when no letterhead is uploaded and in the footer.")}${t("prefix","Payslip number format","Numbers look like 106/<b>SK-PAYSLIP/OE</b>/VII/2026 when the sheet leaves “Payslip No” empty.")}
       ${t("signerName","Signed by (name)","e.g. the Accounting lead")}${t("signerTitle","Signer title","Printed under the signature, e.g. Accounting")}${t("place","City printed by the date","e.g. Denpasar → “Denpasar, 28 September 2026”")}</div>
     <div class="fields">${t("income","Income items (Penambah)","Comma-separated, in payslip order. The salary template uses these as columns. A sheet with its own Penambah / Pengurang columns is read as it is.")}${t("deduction","Deduction items (Pengurang)","Comma-separated.")}</div>
     <div class="fields">${t("otMin","Minimum overtime per day (minutes)","For the overtime hours shown in the Attendance report and the upload check; days with less overtime than this don't count. Default 30. The Overtime amount itself is filled in by Finance.")}</div>
-    <div class="fields">${pic("letterhead","Letterhead (full width)","Top banner with logo and company name, about 1300 × 260 px.")}${pic("stamp","Company stamp","Official stamp (cap perusahaan).")}${pic("signature","Authorised signature","Signature of the person named above.")}</div>
+    <div class="fields">${pic("letterhead","Letterhead (full width)","Top banner with logo and company name, about 1300 × 260 px.")}${pic("footer","Footer (full width)","Bottom banner, e.g. address and contacts — about 1300 × 160 px.")}${pic("stamp","Company stamp","Official stamp (cap perusahaan).")}${pic("signature","Authorised signature","Signature of the person named above.")}</div>
     ${coBlock}
     <div class="row"><button class="btn" type="button" data-act="pay-preview-sample">${ic("doc")}Preview a payslip</button><span class="small muted">Uses the first employee and sample amounts — nothing is published.</span></div></div>`;
 }
@@ -3674,7 +3674,7 @@ async function savePaySet(k, v){
 }
 async function savePaySetRaw(k, v){
   const cur = Object.assign({id:"settings"}, (S.R.payruns || []).find(x => x.id === "settings") || {});
-  if(k.startsWith("co:")){ const [, id, f] = k.split(":"); if(!coById(id) || !["letterhead","stamp"].includes(f)) return; cur.co = clone(cur.co || {}); cur.co[id] = Object.assign({}, cur.co[id], {[f]:v}); } else cur[k] = v;
+  if(k.startsWith("co:")){ const [, id, f] = k.split(":"); if(!coById(id) || !["letterhead","stamp","footer"].includes(f)) return; cur.co = clone(cur.co || {}); cur.co[id] = Object.assign({}, cur.co[id], {[f]:v}); } else cur[k] = v;
   await S.db.collection("payruns").doc("settings").set(cur); localPut("payruns", cur); audit("payslip_settings_changed", k, "image");
 }
 // salary month: chosen on the page, else the latest month with attendance data, else this month

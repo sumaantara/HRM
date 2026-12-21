@@ -590,7 +590,7 @@
       await downloads.save({ filename, data });
     },
     async uploadPayAsset(kind, file) {
-      if (!/^(letterhead|stamp|signature)$/.test(kind)) throw { message: "bad asset" };
+      if (!/^(letterhead|stamp|signature|footer)$/.test(kind)) throw { message: "bad asset" };
       const type = file.type === "image/jpeg" ? "image/jpeg" : "image/png";
       const path = `_assets/${kind}-${Date.now()}.${type === "image/jpeg" ? "jpg" : "png"}`;
       const { error } = await sb.storage.from("payslips").upload(path, file, { contentType: type, upsert: false });

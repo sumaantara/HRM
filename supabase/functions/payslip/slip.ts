@@ -10,7 +10,7 @@ export type SlipData = {
   attendance?: [string, string][];
   bank?: { name: string; account: string; holder: string };
   signerName: string; signerTitle: string;
-  letterhead: Img; stamp: Img; signature: Img;
+  letterhead: Img; stamp: Img; signature: Img; footer?: Img;
   password?: string; ownerPassword?: string; preview?: boolean;
   divisions?: string[];
 };
@@ -158,6 +158,8 @@ function drawSlip(doc: jsPDF, d: SlipData): void {
 
   // ── preview watermark & footer ──────────────────────────────────────────
   if (d.preview) { doc.saveGraphicsState(); doc.setGState(new (doc as unknown as { GState: new (o: unknown) => unknown }).GState({ opacity: 0.08 }) as never); txt("PREVIEW", W / 2, H / 2 + 40, { size: 110, bold: true, color: [178, 98, 5], align: "center" }); doc.restoreGraphicsState(); }
+  // footer banner of the PT (full width at the bottom, like the letterhead at the top)
+  if (d.footer) { const k = W / d.footer.w, h = Math.min(140, d.footer.h * k), w = d.footer.w * (h / d.footer.h); doc.addImage(d.footer.data, d.footer.type, (W - w) / 2, H - h, w, h, undefined, "FAST"); return; }
   if (orig) return;   // the letterhead version ends like the paper payslip: no extra footer
   hline(M, W - M, H - 52);
   txt("Dokumen ini bersifat RAHASIA dan hanya untuk karyawan yang bersangkutan. Slip gaji diterbitkan secara elektronik dan sah tanpa tanda tangan basah.", W / 2, H - 38, { size: 6.8, color: muted, align: "center" });
