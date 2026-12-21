@@ -187,7 +187,9 @@ const byRole = r => E().find(e => e.role === r && e.status !== "Resigned");
 const ini = id => (emp(id)?.name || "?").split(/\s+/).filter(Boolean).slice(0,2).map(w => w[0]).join("").toUpperCase();
 const hue = id => { let h = 0; for(const c of String(id)) h = (h*31 + c.charCodeAt(0)) % 997; return "c" + (h % 6 + 1); };
 const av = (id, sz="") => { const ph = assetSrc(emp(id)?.photo); return ph ? `<img class="av ${sz}" src="${esc(ph)}" alt="" aria-hidden="true">` : `<span class="av ${sz} ${hue(id)}" aria-hidden="true">${esc(ini(id))}</span>`; };
-const who = (id, sub) => `<div class="who">${av(id)}<div><b>${esc(nm(id))}</b><span>${esc(sub ?? emp(id)?.dept ?? "")}</span></div></div>`;
+/* Division is the one org unit; old records may still carry the retired "dept" field */
+const divOf = x => x?.division || x?.dept || "";
+const who = (id, sub) => `<div class="who">${av(id)}<div><b>${esc(nm(id))}</b><span>${esc(sub ?? divOf(emp(id)))}</span></div></div>`;
 const canSeePrivate = target => { const t = emp(target), m = me(); if(!t || !m) return false; return m.admin || m.id === t.id || t.supervisorId === m.id || ["hrd","gm"].includes(m.role); };
 const LT = () => cfg().leaveTypes;
 const typeName = r => r.kind === "wfh" ? "Work From Home" : (LT()[r.type]?.name || r.type);
@@ -381,7 +383,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.21.0", SCHEMA = 2;
+const APP_VERSION = "4.22.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -471,9 +473,9 @@ const ivResults = c => fbOf(c).filter(f => f.stage === c.stage && ivOf(c, c.stag
 const ivOf = (c, stage) => (c.interviewers||[]).filter(i => !stage || i.stage === stage);
 const myIv = () => S.D.candidates.filter(c => (c.interviewers||[]).some(i => i.empId === S.me));
 const myIvPending = () => myIv().filter(c => !["hired","rejected"].includes(c.stage) && ivOf(c, c.stage).some(i => i.empId === S.me) && !fbOf(c).some(f => f.empId === S.me && f.stage === c.stage));
-/* managers / supervisors of the candidate's department or division come first */
+/* managers / supervisors of the candidate's division come first */
 function ivPool(c){
-  const dept = String(c.dept||"").toLowerCase(), lead = e => reports(e.id).length > 0 || ["gm","hrd"].includes(e.role) || /manager|supervisor|head|lead|director|gm/i.test(`${e.jobLevel||""} ${e.position||""}`);
+  const dept = String(divOf(c)).toLowerCase(), lead = e => reports(e.id).length > 0 || ["gm","hrd"].includes(e.role) || /manager|supervisor|head|lead|director|gm/i.test(`${e.jobLevel||""} ${e.position||""}`);
   const all = activeE().filter(lead), near = all.filter(e => dept && [e.dept, e.division].some(x => String(x||"").toLowerCase() === dept));
   return {near, other:all.filter(e => !near.includes(e))};
 }
@@ -807,15 +809,15 @@ function sample(){
     R({id:"q09",no:"LV/2026/10/0006",kind:"leave",type:"paternity",empId:"e04",start:"2026-10-05",end:"2026-10-06",days:2,status:"approved",current:1,reason:"Wife gave birth",createdAt:"2026-10-04T20:00:00+08:00",
        steps:[st("supervisor","e01","approved","Congratulations!","2026-10-04T20:40:00+08:00"),st("hrd","e02","approved","","2026-10-05T08:30:00+08:00")]})
   ];
-  const cand = (id, name, position, dept, source, stage, appliedAt, extra={}) => Object.assign({id, name, email:name.toLowerCase().split(" ")[0]+"@example.com", phone:"", position, dept, source, stage, appliedAt, interviewAt:"", notes:"", example:true}, extra);
+  const cand = (id, name, position, dept, source, stage, appliedAt, extra={}) => Object.assign({id, name, email:name.toLowerCase().split(" ")[0]+"@example.com", phone:"", position, division:({"Strategy & Growth":"Strategy and Growth", Operations:"PeraONE Xperience", Finance:"ONEderland Consulting"})[dept] || dept, source, stage, appliedAt, interviewAt:"", notes:"", example:true}, extra);
   const candidates = [
     cand("c1","Rani Oktaviani","Graphic Designer","Strategy & Growth","LinkedIn","interview","2026-10-02",{positionId:"pos1", docs:[{label:"CV", url:"https://example.com/cv.pdf"}], interviewAt:"2026-10-23",notes:"Strong portfolio in hospitality brands. User interview with Gede on 23 Oct."}),
     cand("c2","Yoga Mahendra","Finance Staff","Finance","Jobstreet","applied","2026-10-18"),
     cand("c3","Ayu Paramita","Operations Staff","Operations","Referral","offer","2026-09-20",{positionId:"pos2", notes:"Offer sent 15 Oct, expected start 2 Nov."}),
     cand("c4","Dimas Prasetyo","Data Analyst","Strategy & Growth","Glints","screening","2026-10-12",{notes:"SQL test scheduled."}),
     cand("c5","Fajar Nugroho","Operations Staff","Operations","Walk-in","rejected","2026-09-15",{notes:"Not available for shift work."}),
-    {id:"pos1", kind:"position", title:"Graphic Designer", dept:"Strategy & Growth", office:"", headcount:1, applicants:23, status:"open", openedAt:"2026-09-25", jdLink:"", notes:"", example:true},
-    {id:"pos2", kind:"position", title:"Operations Staff", dept:"Operations", office:"", headcount:2, applicants:41, status:"open", openedAt:"2026-09-01", jdLink:"", notes:"Shift work.", example:true}
+    {id:"pos1", kind:"position", title:"Graphic Designer", division:"Strategy and Growth", office:"", headcount:1, applicants:23, status:"open", openedAt:"2026-09-25", jdLink:"", notes:"", example:true},
+    {id:"pos2", kind:"position", title:"Operations Staff", division:"PeraONE Xperience", office:"", headcount:2, applicants:41, status:"open", openedAt:"2026-09-01", jdLink:"", notes:"Shift work.", example:true}
   ];
   const tasks = [
     {id:"t1",title:"Probation review — Komang Wira",kind:"Probation",period:"Probation 2026",supervisorId:"e04",memberIds:["e06"],done:[],due:"2026-11-09",message:"Please complete before the probation end date so we can decide on the PKWT contract.",createdBy:"e02",createdAt:"2026-10-19T09:00:00+08:00",status:"open",email:"sent",example:true},
@@ -933,10 +935,10 @@ function userMenu(people){
 }
 function searchResults(){
   const q = S.q.trim().toLowerCase();
-  const people = E().filter(e => canViewEmp(e.id) && (e.name+" "+e.position+" "+e.dept+" "+e.empNo).toLowerCase().includes(q)).slice(0,6);
+  const people = E().filter(e => canViewEmp(e.id) && (e.name+" "+e.position+" "+divOf(e)+" "+e.empNo).toLowerCase().includes(q)).slice(0,6);
   const reqs = visibleRequests().filter(r => (r.no+" "+nm(r.empId)+" "+typeName(r)).toLowerCase().includes(q)).slice(0,5);
   return `<div class="pop" style="left:0;right:auto;width:100%">${people.length || reqs.length ? `
-    ${people.length?`<div class="label" style="padding:12px 14px 4px">Employees</div>${people.map(e => `<button class="res" type="button" data-act="open-emp" data-id="${e.id}">${av(e.id,"sm")}<span><b style="font-weight:600">${esc(e.name)}</b><br><span class="small muted">${esc(e.position)} · ${esc(e.dept)}</span></span></button>`).join("")}`:""}
+    ${people.length?`<div class="label" style="padding:12px 14px 4px">Employees</div>${people.map(e => `<button class="res" type="button" data-act="open-emp" data-id="${e.id}">${av(e.id,"sm")}<span><b style="font-weight:600">${esc(e.name)}</b><br><span class="small muted">${esc(e.position)} · ${esc(divOf(e))}</span></span></button>`).join("")}`:""}
     ${reqs.length?`<div class="label" style="padding:12px 14px 4px">Requests</div>${reqs.map(r => `<button class="res" type="button" data-act="open-req" data-id="${r.id}">${av(r.empId,"sm")}<span><b style="font-weight:600">${esc(nm(r.empId))} · ${esc(typeName(r))}</b><br><span class="small muted">${esc(r.no)} · ${range(r.start,r.end)}</span></span></button>`).join("")}`:""}`
     : `<div class="empty">No employees or requests match “${esc(S.q)}”.</div>`}</div>`;
 }
@@ -1138,7 +1140,6 @@ function vDashboard(){
       <div><h3 class="sub">Employment status</h3>${stackbar([["Permanent (PKWTT)", st("PKWTT"), "var(--t1f)"], ["Contract (PKWT)", st("PKWT"), "var(--t2f)"], ["Probation", st("Probation"), "var(--t4f)"]])}</div>
       <div><h3 class="sub">Gender</h3>${stackbar([["Female", H.act.filter(e => e.gender === "F").length, "var(--t6f)"], ["Male", H.act.filter(e => e.gender === "M").length, "var(--t1f)"], ["Not set", H.act.filter(e => !e.gender).length, "var(--off)"]].filter(p => p[1] || p[0] !== "Not set"))}</div>
       <div><h3 class="sub">Length of service</h3>${hbars(tb, Math.max(...tb.map(x => x[1]), 1))}</div></div>`);
-  const depts = Object.entries(H.act.reduce((o,e) => (o[e.dept] = (o[e.dept]||0) + 1, o), {})).sort((a,b) => b[1] - a[1]);
   const divs = Object.entries(H.act.reduce((o,e) => { const k = e.division || "Unassigned"; o[k] = (o[k]||0) + 1; return o; }, {})).sort((a,b) => b[1] - a[1]);
   const offs = (cfg().offices||[]).map(o => [o, H.act.filter(e => e.office === o).length]);
   const deptCard = card("Headcount by division", "grid", "c1", `<div class="card-b">${hbars(divs, Math.max(...divs.map(d => d[1]), 1))}</div>`, `<button class="btn link" type="button" data-act="go" data-v="directory">All ${ic("right")}</button>`);
@@ -1152,11 +1153,11 @@ function vDashboard(){
       ${positions.length ? `<div><h3 class="sub">Open positions</h3><div class="row" style="gap:6px">${positions.map(p => `<span class="tag">${esc(p)}</span>`).join("")}</div></div>` : ""}</div>`,
     `<button class="btn link" type="button" data-act="go" data-v="recruitment">Pipeline ${ic("right")}</button>`);
   const open = S.D.tasks.filter(k => k.status === "open"), tot = open.reduce((s,k) => s + k.memberIds.length, 0), dn = open.reduce((s,k) => s + k.done.length, 0);
-  const byDept = Object.entries(S.D.reviews.reduce((o,r) => { const d = emp(r.empId)?.dept || "Other"; (o[d] = o[d] || []).push(Number(r.overall)); return o; }, {})).map(([d,a]) => [d, Math.round(a.reduce((x,y)=>x+y,0)/a.length*10)/10]);
+  const byDept = Object.entries(S.D.reviews.reduce((o,r) => { const d = divOf(emp(r.empId)) || "Other"; (o[d] = o[d] || []).push(Number(r.overall)); return o; }, {})).map(([d,a]) => [d, Math.round(a.reduce((x,y)=>x+y,0)/a.length*10)/10]);
   const perf = card("Performance", "star", "c4", `<div class="card-b stack">
       <div><div class="row" style="justify-content:space-between"><h3 class="sub" style="margin:0">Open review tasks</h3><span class="num small">${dn}/${tot} done</span></div><div class="stackbar" style="margin-top:8px"><i style="width:${tot?dn/tot*100:0}%;background:var(--ok)"></i></div>
         <p class="small muted" style="margin-top:6px">${open.length} task(s) open${open.filter(k => k.due < t).length ? ` · <span class="down">${open.filter(k => k.due < t).length} overdue</span>` : ""}</p></div>
-      <div><h3 class="sub">Average review score by department</h3>${byDept.length ? hbars(byDept, 5, v => v.toFixed(1)) : `<p class="small muted">No completed reviews yet.</p>`}</div></div>`,
+      <div><h3 class="sub">Average review score by division</h3>${byDept.length ? hbars(byDept, 5, v => v.toFixed(1)) : `<p class="small muted">No completed reviews yet.</p>`}</div></div>`,
     `<button class="btn link" type="button" data-act="go" data-v="reviews">Reviews ${ic("right")}</button>`);
   const att = card("Needs attention", "alert", "c3", attentionList(attention()), `<span class="tag">${attention().length}</span>`);
   const ev = card("Celebrations & new joiners", "users", "c6", eventsList(peopleEvents(30, E().filter(e => e.status !== "Resigned"))), `<span class="tag">Next 30 days</span>`);
@@ -1170,7 +1171,7 @@ function vDashLead(m){
   const lastScore = id => { const r = S.D.reviews.filter(x => x.empId === id).sort((a,b) => b.submittedAt.localeCompare(a.submittedAt))[0]; return r ? Number(r.overall).toFixed(1) : "—"; };
   const actions = `${tasks.length ? `<button class="btn" type="button" data-act="go" data-v="reviews">${ic("star")}Write reviews</button>` : ""}<button class="btn pri" type="button" data-act="go" data-v="approvals">${ic("check")}Approvals${pendingFor(m.id).length?` · ${pendingFor(m.id).length}`:""}</button>`;
   const kpis = `<div class="grid kpis k4">${kpi("Team members", team.length, `${team.filter(e => e.status === "Probation").length} on probation`)}
-    ${kpi("Average tenure", yrsMo(team.length ? team.reduce((s,e) => s + months(e.joinDate), 0)/team.length : 0), m.dept)}
+    ${kpi("Average tenure", yrsMo(team.length ? team.reduce((s,e) => s + months(e.joinDate), 0)/team.length : 0), divOf(m))}
     ${kpi("Reviews to write", pendRev, tasks.length ? `due ${fmt(tasks.map(k => k.due).sort()[0])}` : "No open tasks", pendRev ? "warn" : "")}
     ${kpi("Approvals waiting", pendingFor(m.id).length, "time off & WFH", pendingFor(m.id).length ? "warn" : "")}</div>`;
   const tbl = card("My team", "users", "c1", team.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Member</th><th>Status</th><th>Contract</th><th>Tenure</th><th class="r">Last review</th></tr></thead><tbody>
@@ -1188,7 +1189,7 @@ function vDashEmp(m){
   const ym = t.slice(0,7), wfh = mine.filter(r => r.kind === "wfh" && r.start.slice(0,7) === ym && ["pending","approved"].includes(r.status)).reduce((s,r) => s + r.days, 0);
   const nextHol = (cfg().holidays||[]).filter(h => h.date >= t && hCountry(h) === holCal(m) && (!h.offices?.length || h.offices.includes(m.office))).sort((x,y) => x.date.localeCompare(y.date))[0];
   const emp1 = card("My employment", "user", "c1", `<div class="card-b kv">
-      <div><span>Position</span>${esc(m.position)}</div><div><span>Department</span>${esc(m.dept)}</div><div><span>Supervisor</span>${m.supervisorId?esc(nm(m.supervisorId)):"—"}</div>
+      <div><span>Position</span>${esc(m.position)}</div><div><span>Division</span>${esc(divOf(m))}</div><div><span>Supervisor</span>${m.supervisorId?esc(nm(m.supervisorId)):"—"}</div>
       <div><span>Employee ID</span>${esc(m.empNo)}</div><div><span>Joined</span>${fmt(m.joinDate)} · ${tenure(m.joinDate)}</div><div><span>Contract</span><span class="pill p-${cs.k}">${esc(m.contract?.type||"")} · ${esc(cs.t)}</span></div></div>`,
     `<button class="btn link" type="button" data-act="go" data-v="profile">Profile ${ic("right")}</button>`);
   const perf = card("Latest performance review", "star", "c4", rv ? `<div class="card-b row" style="gap:18px"><span class="big">${Number(rv.overall).toFixed(1)}</span><div style="flex:1;min-width:180px"><b style="font-weight:600">${esc(rv.period)}</b> · ${esc(rv.recommendation)}<p class="small muted">Reviewed by ${esc(nm(rv.reviewerId))} on ${fmt(rv.submittedAt.slice(0,10))}</p></div>
@@ -1320,7 +1321,7 @@ function mReq(id){
   <div class="md-b">
     <div class="kv">
       <div><span>Dates</span>${rangeL(r.start,r.end)}</div><div><span>Duration</span>${r.days} ${unitOf(r)==="calendar"?"calendar":"working"} day(s)</div>
-      <div><span>Employee</span>${esc(e?.position||"")} · ${esc(e?.dept||"")}</div>
+      <div><span>Employee</span>${esc(e?.position||"")} · ${esc(divOf(e))}</div>
       ${r.kind==="wfh" ? `<div><span>Work location</span>${esc(r.location||"—")}</div>` : ""}
       ${b && !b.unlimited ? `<div><span>${esc(LT()[r.type]?.name)} balance</span>${b.avail} available · ${b.pend} pending</div>` : ""}
       ${r.kind==="leave" && LT()[r.type]?.doc ? `<div><span>Supporting document</span>${r.doc?"Provided":"Not provided"}</div>` : ""}
@@ -1395,7 +1396,7 @@ function vApprovals(){
   const done = S.D.requests.filter(r => r.steps.some(s => s.approverId === S.me && ["approved","rejected"].includes(s.status))).sort((a,b) => (b.updatedAt||"").localeCompare(a.updatedAt||"")).slice(0,12);
   return `<div class="page-h"><div><h1>Pending Approvals</h1><p>Requests appear here when it's your turn in the approval flow. Approving sends the request to the next step automatically.</p></div></div>
   <div class="stack">${mine.length ? mine.map(r => { const e = emp(r.empId), b = r.kind === "leave" ? balance(r.empId, r.type, Number(r.start.slice(0,4))) : null;
-    return `<section class="card"><div class="card-h">${who(r.empId, `${e?.position||""} · ${e?.dept||""}`)}<span style="flex:1"></span>${statusPill(r)}</div>
+    return `<section class="card"><div class="card-h">${who(r.empId, `${e?.position||""} · ${divOf(e)}`)}<span style="flex:1"></span>${statusPill(r)}</div>
       <div class="card-b stack"><div class="kv"><div><span>Request</span>${r.kind==="wfh"?ic("home","muted")+" ":""}${esc(typeName(r))}</div><div><span>Dates</span>${rangeL(r.start,r.end)} · ${r.days} day(s)</div>
         ${b && !b.unlimited ? `<div><span>${esc(LT()[r.type]?.name)} left after this request</span>${b.avail} of ${b.quota} day(s)</div>` : `<div><span>Reference</span>${esc(r.no)}</div>`}
         <div style="grid-column:1/-1"><span>Reason</span>${esc(r.reason)}</div></div>
@@ -1411,8 +1412,8 @@ function vApprovals(){
 function vCalendar(){
   if(!S.ui.cal) S.ui.cal = today().slice(0,7);
   const [y,m] = S.ui.cal.split("-").map(Number), f = new Date(y, m-1, 1), start = new Date(f); start.setDate(1 - (f.getDay()+6)%7);
-  const holL = {}; for(const h of (cfg().holidays||[])) (holL[h.date] ||= []).push(h); const t = today(), dept = S.ui.calDept || "", kind = S.ui.calKind || "all", depts = [...new Set(E().map(e => e.dept))].sort();
-  const reqs = S.D.requests.filter(r => ["approved","pending"].includes(r.status) && (!dept || emp(r.empId)?.dept === dept) && (kind === "all" || r.kind === kind));
+  const holL = {}; for(const h of (cfg().holidays||[])) (holL[h.date] ||= []).push(h); const t = today(), dept = S.ui.calDept || "", kind = S.ui.calKind || "all", depts = [...new Set((cfg().divisions||[]).concat(E().map(divOf).filter(Boolean)))];
+  const reqs = S.D.requests.filter(r => ["approved","pending"].includes(r.status) && (!dept || divOf(emp(r.empId)) === dept) && (kind === "all" || r.kind === kind));
   let cells = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => `<div class="dw">${d}</div>`).join(""); const d = new Date(start);
   for(let i = 0; i < 42; i++){ const s = iso(d), w = d.getDay(), inM = d.getMonth() === m-1;
     const on = reqs.filter(r => r.start <= s && r.end >= s && (unitOf(r) === "calendar" || (w !== 0 && w !== 6 && !holMap(emp(r.empId))[s])));
@@ -1424,7 +1425,7 @@ function vCalendar(){
     d.setDate(d.getDate()+1); if(i >= 34 && d.getMonth() !== m-1 && (i+1) % 7 === 0) break; }
   const monthList = reqs.filter(r => overlap(r.start, r.end, `${S.ui.cal}-01`, `${S.ui.cal}-31`)).sort((a,b) => a.start.localeCompare(b.start));
   return `<div class="page-h"><div><h1>Team Calendar</h1><p>Blue is leave, green is work from home, dashed means still waiting for approval. Public holidays are marked <b>ID</b> (Indonesia) or <b>AU</b> (Australia) — each employee follows one, set on their profile.</p></div>
-    <div class="row"><select id="cal-dept" aria-label="Department" style="width:auto"><option value="">All departments</option>${depts.map(x => `<option ${dept===x?"selected":""}>${esc(x)}</option>`).join("")}</select>
+    <div class="row"><select id="cal-dept" aria-label="Division" style="width:auto"><option value="">All divisions</option>${depts.map(x => `<option ${dept===x?"selected":""}>${esc(x)}</option>`).join("")}</select>
     <select id="cal-hol" aria-label="Public holidays" style="width:auto"><option value="">ID + AU holidays</option><option value="ID" ${S.ui.calHol==="ID"?"selected":""}>Indonesian holidays</option><option value="AU" ${S.ui.calHol==="AU"?"selected":""}>Australian holidays</option></select>
     <div class="seg"><button type="button" data-act="calk" data-v="all" aria-pressed="${kind==="all"}">All</button><button type="button" data-act="calk" data-v="leave" aria-pressed="${kind==="leave"}">Leave</button><button type="button" data-act="calk" data-v="wfh" aria-pressed="${kind==="wfh"}">WFH</button></div></div></div>
   <section class="card" style="overflow:hidden"><div class="card-h"><h2>${MONL[m-1]} ${y}</h2><div class="row" style="gap:6px"><button class="ib" type="button" data-act="calm" data-v="-1" aria-label="Previous month">${ic("left")}</button><button class="btn sm" type="button" data-act="calm" data-v="0">Today</button><button class="ib" type="button" data-act="calm" data-v="1" aria-label="Next month">${ic("right")}</button></div></div>
@@ -1450,7 +1451,7 @@ function vDirectory(){
     <select id="ddept" style="max-width:240px" aria-label="Division"><option value="">All divisions</option>${depts.map(x => `<option ${dept===x?"selected":""}>${esc(x)}</option>`).join("")}</select>
     <label class="chk"><input type="checkbox" id="dformer" ${S.ui.dformer?"checked":""}><span>Show former employees</span></label></div></div>
     <div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>ID</th><th>PT</th><th>Position</th><th>Division</th><th>Office</th><th>Status</th>${isMgmt()?"<th>Contract</th>":""}<th class="r"></th></tr></thead><tbody>
-    ${list.map(e => { const cs = contractState(e.contract); return `<tr class="click" data-act="open-emp" data-id="${e.id}"><td class="wide">${who(e.id, e.dept || "")}</td><td data-l="ID" class="nw">${esc(e.empNo)}</td><td data-l="PT">${coTag(e) || `<span class="small muted">—</span>`}</td><td data-l="Position">${esc(e.position || "—")}<span class="small muted" style="display:block">${esc(jobOf(e))}</span></td><td data-l="Division">${esc(e.division||"—")}</td><td data-l="Office">${esc(e.office||"—")}</td>
+    ${list.map(e => { const cs = contractState(e.contract); return `<tr class="click" data-act="open-emp" data-id="${e.id}"><td class="wide">${who(e.id, jobOf(e))}</td><td data-l="ID" class="nw">${esc(e.empNo)}</td><td data-l="PT">${coTag(e) || `<span class="small muted">—</span>`}</td><td data-l="Position">${esc(e.position || "—")}<span class="small muted" style="display:block">${esc(jobOf(e))}</span></td><td data-l="Division">${esc(e.division||"—")}</td><td data-l="Office">${esc(e.office||"—")}</td>
       <td data-l="Status"><span class="pill ${e.status==="Resigned"?"p-cancelled":e.status==="Probation"?"p-info":"p-active"}">${esc(e.status)}</span></td>
       ${isMgmt()?`<td data-l="Contract"><span class="pill p-${cs.k}">${esc(e.contract?.type||"")} · ${esc(cs.t)}</span></td>`:""}<td class="r"><button class="btn link" type="button" data-act="open-emp" data-id="${e.id}">Profile</button></td></tr>`; }).join("") || `<tr><td colspan="7"><div class="empty">No employees match.</div></td></tr>`}
     </tbody></table></div></section>`;
@@ -1491,7 +1492,7 @@ function vProfile(){
   return `${!self && isLead() ? `<div><button class="btn link" type="button" data-act="go" data-v="directory">${ic("left")}${isMgmt() ? "Employees Directory" : "My Team"}</button></div>` : ""}
   <section class="card"><div class="card-b row" style="gap:20px;align-items:center"><div class="avwrap">${av(e.id,"lg")}${canEditPhoto(e.id) ? `<label class="avbtn" title="Change photo"><input type="file" accept="image/*" data-photo="${e.id}" aria-label="Change profile photo">${ic("edit")}</label>` : ""}
       ${canEditPhoto(e.id) && e.photo ? `<button class="btn link small" type="button" data-act="photo-del" data-id="${e.id}" style="display:block;margin:6px auto 0">Remove</button>` : ""}</div>
-    <div style="flex:1;min-width:220px"><h1>${esc(e.name)}</h1><p class="muted">${esc(e.position)} · ${esc(e.division || e.dept)}${e.office ? ` · ${ic("pinmap","inline")} ${esc(e.office)}` : ""}</p>
+    <div style="flex:1;min-width:220px"><h1>${esc(e.name)}</h1><p class="muted">${esc(e.position)} · ${esc(divOf(e))}${e.office ? ` · ${ic("pinmap","inline")} ${esc(e.office)}` : ""}</p>
       <div class="row" style="gap:8px;margin-top:10px"><span class="tag">${esc(e.empNo)}</span>${coOf(e) ? `<span class="tag" title="Company">${esc(coOf(e).name)}</span>` : ""}<span class="pill ${e.status==="Probation"?"p-info":e.status==="Resigned"?"p-cancelled":"p-active"}">${esc(e.status)}</span><span class="tag">${esc(jobOf(e))}</span>${e.role==="hrd"?`<span class="tag">HRD admin</span>`:""}${priv?`<span class="pill p-${cs.k}">${esc(e.contract?.type||"")} · ${esc(cs.t)}</span>`:""}</div></div>
     <div class="row">${isHR() && !e.system ? `<span class="pill ${inviteState(e)[1]}" title="HRM account">${esc(inviteState(e)[0])}</span>${canInvite(e) ? `<button class="btn" type="button" data-act="invite" data-id="${e.id}">${ic("mail")}${e.invitedAt ? "Resend invitation" : "Send invitation"}</button>` : ""}` : ""}
       ${isHR() ? `<button class="btn" type="button" data-act="emp-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : ""}
@@ -1537,7 +1538,7 @@ async function mfaConfirm(){
 function pOverview(e){
   const priv = canSeePrivate(e.id);
   return `${securityCard(e)}${faceCard(e)}<div class="grid two"><section class="card"><div class="card-h"><h2>Employment</h2></div><div class="card-b kv">
-    <div><span>Employee ID</span>${esc(e.empNo)}</div><div><span>Position</span>${esc(e.position)}</div><div><span>Department</span>${esc(e.dept)}</div>
+    <div><span>Employee ID</span>${esc(e.empNo)}</div><div><span>Position</span>${esc(e.position)}</div>
     <div><span>Direct supervisor</span>${e.supervisorId?`<button class="btn link" type="button" data-act="open-emp" data-id="${e.supervisorId}">${esc(nm(e.supervisorId))}</button>`:"—"}</div>
     <div><span>Join date</span>${fmt(e.joinDate)}</div><div><span>Length of service</span>${tenure(e.joinDate)}</div>
     <div><span>Division</span>${esc(e.division||"—")}</div><div><span>Office</span>${esc(e.office||"—")}</div><div><span>Public holidays</span>${HCAL[holCal(e)]} (${holCal(e)})</div>
@@ -1679,7 +1680,7 @@ function mTask(){
     <label class="f full"><span>Review type</span><select name="kind" data-rerender="1"><option value="">— Choose the type of review —</option>${TASK_KINDS.map(([x, h]) => `<option value="${x}" ${tv.kind===x?"selected":""}>${x} — ${h}</option>`).join("")}</select></label>
     <label class="f full"><span>Title</span><input type="text" name="title" value="${esc(tv.title)}" placeholder="${tv.kind ? "" : "Filled in automatically after you choose the type"}"><small>Suggested from the type and period — you can change it.</small></label>
     <label class="f"><span>Period</span><input type="text" name="period" value="${esc(tv.period)}" placeholder="e.g. Q4 2026"></label>
-    <label class="f"><span>Supervisor (reviewer)</span><select name="supervisorId" data-rerender="1">${sups.map(e => `<option value="${e.id}" ${sid===e.id?"selected":""}>${esc(e.name)} — ${esc(e.dept)}</option>`).join("")}</select></label>
+    <label class="f"><span>Supervisor (reviewer)</span><select name="supervisorId" data-rerender="1">${sups.map(e => `<option value="${e.id}" ${sid===e.id?"selected":""}>${esc(e.name)} — ${esc(divOf(e))}</option>`).join("")}</select></label>
     <label class="f"><span>Due date</span><input type="date" name="due" value="${esc(dv(k,"due",addDays(today(),14)))}"></label></div>
     <fieldset class="f" style="border:0;padding:0;margin:0"><legend style="font-size:.8rem;font-weight:600;color:var(--ink2);margin-bottom:6px">Team members to review</legend>
       <div class="stack" style="gap:8px">${team.length ? team.map(e => `<label class="chk"><input type="checkbox" name="members" data-multi="1" value="${e.id}" ${members.includes(e.id)?"checked":""}><span>${esc(e.name)} <span class="muted">· ${esc(e.position)}${e.status==="Probation"?" · probation":""}</span></span></label>`).join("") : `<span class="muted">This supervisor has no direct reports.</span>`}</div></fieldset>
@@ -1980,7 +1981,7 @@ async function apPdf(id){
   const para = (label, text) => { if(!String(text || "").trim()) return; head(label); tbl({body:[[T(text)]], theme:"plain", styles:{font:"helvetica", fontSize:9.5, cellPadding:{top:2, bottom:1, left:0, right:0}, textColor:ink}}); };
   const att = apAttendance(a), init = a.kind === "probation" && a.stage !== "initial" ? apOf(`${a.empId}-prob-initial`) : null;
   y += 2; tbl({theme:"plain", styles:{font:"helvetica", fontSize:9.5, cellPadding:1.6, textColor:ink}, columnStyles:{0:{textColor:mute, cellWidth:34}, 2:{textColor:mute, cellWidth:30}},
-    body:[["Employee", T(e.name), "Employee ID", T(e.empNo || "-")], ["Position", T(`${e.position || "-"} · ${jobOf(e)}`), "Department", T([e.dept, e.division].filter(Boolean).join(" · ") || "-")],
+    body:[["Employee", T(e.name), "Employee ID", T(e.empNo || "-")], ["Position", T(`${e.position || "-"} · ${jobOf(e)}`), "Division", T(divOf(e) || "-")],
       ["Office", T(e.office || "-"), "Joined", T(fmt(e.joinDate))], ["Contract", T(e.contract?.type ? `${e.contract.type}${e.contract.end ? " until " + fmt(e.contract.end) : ""}` : "-"), "Reviewer", T(a.reviewerId ? nm(a.reviewerId) : "-")]]
       .concat(att ? [["Attendance", {content:T(`${a.kind === "probation" ? "Since joining" : "Last 6 months"}: ${att.rate}% · ${att.present} present, ${att.late} late, ${att.absent} absent, ${att.leave} leave, ${att.wfh} WFH`), colSpan:3}]] : [])});
   if(a.kind === "probation" && a.stage === "initial"){
@@ -2309,7 +2310,7 @@ function vAttendance(){
   const byOff = offices.map(o => { const s = attSummary(list.filter(e => e.office === o), ym); return [o, s.rate == null ? 0 : Math.round(s.rate*10)/10, s.rows.length]; }).filter(x => x[2]);
   const offCard = card("Attendance rate by office", "grid", "c5", `<div class="card-b">${byOff.length ? hbars(byOff.map(x => [x[0], x[1]]), 100, v => v.toFixed(0)+"%") : `<p class="muted small">No office data.</p>`}</div>`);
   const tbl = `<section class="card"><div class="card-h"><h2>Employees</h2><span class="tag">${A.rows.length} with data</span></div><div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>Office</th><th class="r">Present</th><th class="r">Late</th><th class="r">Absent</th><th class="r">Leave</th><th class="r">WFH</th><th class="r">Missing</th><th class="r">Avg in</th><th class="r">Hours</th><th class="r">Break</th><th class="r" title="After ${esc(sched().end)} on workdays + days off">Overtime</th><th class="r">Rate</th></tr></thead><tbody>
-    ${A.rows.sort((a,b) => (a[1].rate ?? 101) - (b[1].rate ?? 101)).map(([e,r]) => `<tr class="click" data-act="open-emp" data-id="${e.id}" data-tab="attendance"><td class="wide">${who(e.id, e.division||e.dept)}</td><td data-l="Office">${esc(e.office||"—")}</td>
+    ${A.rows.sort((a,b) => (a[1].rate ?? 101) - (b[1].rate ?? 101)).map(([e,r]) => `<tr class="click" data-act="open-emp" data-id="${e.id}" data-tab="attendance"><td class="wide">${who(e.id, divOf(e))}</td><td data-l="Office">${esc(e.office||"—")}</td>
       <td data-l="Present" class="r num">${r.present}/${r.expected - r.leave}</td><td data-l="Late" class="r num">${r.late}${r.late?` <span class="small muted">(${r.lateMin}m)</span>`:""}</td><td data-l="Absent" class="r num ${r.absent?"down":""}">${r.absent}</td>
       <td data-l="Leave" class="r num">${r.leave}</td><td data-l="WFH" class="r num">${r.wfh}</td><td data-l="Missing" class="r num">${r.missingOut}</td><td data-l="Avg in" class="r num">${r.avgIn}</td>
       <td data-l="Hours" class="r num" title="Average ${dur(r.avgWork)} per day">${(r.mins/60).toFixed(1)}</td><td data-l="Break" class="r num" title="Average ${dur(r.avgBrk)} per day">${(r.brk/60).toFixed(1)}</td><td data-l="Overtime" class="r num" title="${r.otDays} day(s)">${r.ot ? (r.ot/60).toFixed(1) : "—"}</td>
@@ -2800,8 +2801,8 @@ async function download(filename, data){
 const csvCell = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g,'""')}"` : String(v);
 function attCSV(){
   const ym = attMonth(), A = attSummary(attScope(), ym);
-  const head = ["Employee ID","Name","PT","Office","Division","Department","Workdays","Present","Late","Late minutes","Absent","Leave","WFH","Missing punches","Average check-in","Hours worked","Break hours","Average hours per day","Average break per day (min)","Overtime hours","Attendance rate %","Annual leave days","of which cuti bersama","Bereavement leave days","Marriage leave days","Maternity/Paternity leave days","Other leave days","Total leave days","Sick leave days","Unpaid leave days","Untaken break (min)","Untaken break days","Public holidays"];
-  const lines = [head].concat(A.rows.map(([e,r]) => [e.empNo, e.name, coCode(e), e.office||"", e.division||"", e.dept, r.expected, r.present, r.late, r.lateMin, r.absent, r.leave, r.wfh, r.missingOut, r.avgIn, (r.mins/60).toFixed(2), (r.brk/60).toFixed(2), (r.avgWork/60).toFixed(2), Math.round(r.avgBrk), (r.ot/60).toFixed(2), r.rate == null ? "" : r.rate.toFixed(1), r.lv.annual, r.lv.cb, r.lv.bereavement, r.lv.marriage, r.lv.matpat, r.lv.other, r.lv.total, r.lv.sick, r.lv.unpaid, Math.round(r.untaken), r.untakenDays, holCal(e)]));
+  const head = ["Employee ID","Name","PT","Office","Division","Workdays","Present","Late","Late minutes","Absent","Leave","WFH","Missing punches","Average check-in","Hours worked","Break hours","Average hours per day","Average break per day (min)","Overtime hours","Attendance rate %","Annual leave days","of which cuti bersama","Bereavement leave days","Marriage leave days","Maternity/Paternity leave days","Other leave days","Total leave days","Sick leave days","Unpaid leave days","Untaken break (min)","Untaken break days","Public holidays"];
+  const lines = [head].concat(A.rows.map(([e,r]) => [e.empNo, e.name, coCode(e), e.office||"", divOf(e), r.expected, r.present, r.late, r.lateMin, r.absent, r.leave, r.wfh, r.missingOut, r.avgIn, (r.mins/60).toFixed(2), (r.brk/60).toFixed(2), (r.avgWork/60).toFixed(2), Math.round(r.avgBrk), (r.ot/60).toFixed(2), r.rate == null ? "" : r.rate.toFixed(1), r.lv.annual, r.lv.cb, r.lv.bereavement, r.lv.marriage, r.lv.matpat, r.lv.other, r.lv.total, r.lv.sick, r.lv.unpaid, Math.round(r.untaken), r.untakenDays, holCal(e)]));
   return lines.map(l => l.map(csvCell).join(",")).join("\n");
 }
 function pAttendance(e){
@@ -2977,7 +2978,7 @@ const PAY_DEFAULT = {company:"PT. SATU IMPIAN BERSAMA", signerName:"", signerTit
 // salary sheet: the row above the headers can group columns — "Penambah" (income) and "Pengurang" (deductions); every column under
 // a group becomes a payslip line, so Finance can add or rename items in the sheet itself
 const PAY_INC = /^(penambah|penerimaan|pendapatan|income|earnings?)$/i, PAY_DED = /^(pengurang|potongan|deductions?)$/i;
-const PAY_FIXED = ["Employee ID","Name","Payslip No","Division/Department","Status"], PAY_BANK = ["Bank","Account No","Account Name"];
+const PAY_FIXED = ["Employee ID","Name","Payslip No","Division","Status"], PAY_BANK = ["Bank","Account No","Account Name"];
 // attendance recap printed on the payslip (from the HRM, same numbers as the Attendance report)
 const payAttPairs = row => row ? [["Hari kerja", row[1]], ["Hadir", row[2]], ["Terlambat", row[3]], ["Absen", row[4]], ["Cuti", row[5]], ["WFH", row[6]], ["Lembur (jam)", String(row[8] ?? 0).replace(".", ",")]].map(([k, v]) => [k, String(v ?? 0)]) : [];
 const paySet = () => Object.assign({}, PAY_DEFAULT, (S.R.payruns || []).find(x => x.id === "settings") || {});
@@ -3207,7 +3208,7 @@ async function payPublish(){
   render();
 }
 /* ---------- organization settings ---------- */
-const ORG = {offices:["Offices","office"], divisions:["Divisions","division"], departments:["Departments","dept"]};
+const ORG = {offices:["Offices","office"], divisions:["Divisions","division"]};
 function orgSection(kind, ro){
   const [label, field] = ORG[kind], list = cfg()[kind] || [];
   return `<section class="org"><div class="card-h"><h2>${label}</h2><span class="tag">${list.length}</span></div>
@@ -3303,7 +3304,7 @@ function renderBrand(){
 const TPL = [
   ["empNo","Employee ID",1,"Unique ID, e.g. ONE-0040. Existing IDs update that employee."],["name","Full Name",1,""],["email","Work Email",0,""],["phone","Phone",0,""],
   ["gender","Gender",0,"F or M"],["birthDate","Date of Birth",0,"DD/MM/YYYY"],["position","Position",1,"Job title, e.g. Front Office Staff"],
-  ["dept","Department",1,"From the Departments list"],["division","Division",1,"From the Divisions list"],["office","Office",1,"From the Offices list"],["jobLevel","Job Level",1,"From the Job Levels list"],
+  ["division","Division",1,"From the Divisions list"],["office","Office",1,"From the Offices list"],["jobLevel","Job Level",1,"From the Job Levels list"],
   ["supervisorNo","Supervisor Employee ID",0,"Employee ID of the direct supervisor"],["hrAdmin","HRD Admin",0,"Yes or No"],["joinDate","Join Date",1,"DD/MM/YYYY"],
   ["status","Status",0,"Probation, Active or Resigned"],["ctype","Contract Type",0,"Probation, PKWT or PKWTT"],["cno","Contract No.",0,""],
   ["cstart","Contract Start",0,"DD/MM/YYYY (default: join date)"],["cend","Contract End",0,"DD/MM/YYYY (empty for PKWTT)"],
@@ -3315,7 +3316,7 @@ const hkey = s => String(s ?? "").toLowerCase().replace(/\*/g,"").replace(/[^a-z
 const canon = (list, v) => list.find(x => x.toLowerCase() === String(v).trim().toLowerCase());
 const dmyStr = s => s ? `${s.slice(8,10)}/${s.slice(5,7)}/${s.slice(0,4)}` : "";
 function tplRow(e){
-  return [e.empNo, e.name, e.email||"", e.phone||"", e.gender||"", dmyStr(e.birthDate), e.position, e.dept, e.division||"", e.office||"", jobOf(e),
+  return [e.empNo, e.name, e.email||"", e.phone||"", e.gender||"", dmyStr(e.birthDate), e.position, divOf(e), e.office||"", jobOf(e),
     e.supervisorId ? emp(e.supervisorId)?.empNo || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), e.status, e.contract?.type || "", e.contract?.no || "",
     dmyStr(e.contract?.start), dmyStr(e.contract?.end), LT().annual?.track ? balance(e.id,"annual").avail : "", LT().sick?.track ? balance(e.id,"sick").avail : "", e.attName || "", coCode(e)];
 }
@@ -3324,18 +3325,18 @@ async function downloadEmpTemplate(withData){
   const head = TPL.map(c => c[1] + (c[2] ? " *" : ""));
   const sup = activeE().find(e => ["gm","supervisor"].includes(e.role));
   const rows = withData ? E().map(tplRow) : [
-    ["ONE-0101","Example Person One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().departments||[])[0]||"",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Probation","Probation","PRB/ONE/2026/101","03/11/2026","01/02/2027","","","Person One"],
-    ["ONE-0102","Example Person Two","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().departments||[])[1]||"",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.empNo||"","No","01/06/2024","Active","PKWT","PKWT/ONE/2026/102","01/06/2026","31/05/2027","10","12","P. Two"]];
+    ["ONE-0101","Example Person One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Probation","Probation","PRB/ONE/2026/101","03/11/2026","01/02/2027","","","Person One"],
+    ["ONE-0102","Example Person Two","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.empNo||"","No","01/06/2024","Active","PKWT","PKWT/ONE/2026/102","01/06/2026","31/05/2027","10","12","P. Two"]];
   const ws = X.utils.aoa_to_sheet([head].concat(rows));
   ws["!cols"] = TPL.map(c => ({wch: Math.max(14, c[1].length + 4)}));
   ws["!freeze"] = {xSplit:2, ySplit:1};
-  const lists = [["Departments", cfg().departments||[]],["Divisions", cfg().divisions||[]],["Offices", cfg().offices||[]],["Job Levels", JOBS().map(j => j.name)],["Gender",["F","M"]],["Status",["Probation","Active","Resigned"]],["Contract Type",["Probation","PKWT","PKWTT"]],["HRD Admin",["Yes","No"]]];
+  const lists = [["Divisions", cfg().divisions||[]],["Offices", cfg().offices||[]],["Job Levels", JOBS().map(j => j.name)],["Gender",["F","M"]],["Status",["Probation","Active","Resigned"]],["Contract Type",["Probation","PKWT","PKWTT"]],["HRD Admin",["Yes","No"]]];
   const n = Math.max(...lists.map(l => l[1].length));
   const ws2 = X.utils.aoa_to_sheet([lists.map(l => l[0])].concat(Array.from({length:n}, (_,i) => lists.map(l => l[1][i] || ""))));
   ws2["!cols"] = lists.map(() => ({wch:24}));
   const ws3 = X.utils.aoa_to_sheet([["Column","Required","How to fill"]].concat(TPL.map(c => [c[1], c[2] ? "Yes" : "No", c[3]])).concat([[],["Notes"],
     ["• Keep the header row as it is. One employee per row; delete the example rows."],["• Dates: DD/MM/YYYY or real Excel dates."],
-    ["• Department, Division, Office and Job Level must match the 'Allowed values' sheet (HRD can add new values in Settings → Organization, or tick 'Add new values' when importing)."],
+    ["• Division, Office and Job Level must match the 'Allowed values' sheet (HRD can add new values in Settings → Organization, or tick 'Add new values' when importing)."],
     ["• An Employee ID that already exists updates that employee; only filled cells are changed."],
     ["• New employees get leave quota from Settings → Leave Types. Fill the balance columns to set a specific number of days instead."]]));
   ws3["!cols"] = [{wch:26},{wch:10},{wch:70}];
@@ -3358,8 +3359,8 @@ async function readEmpFile(file){
 }
 function validateImport(){
   const I = S.ui.empImp, C = I.cols, out = [], seen = new Map();
-  const lists = {dept:cfg().departments||[], division:cfg().divisions||[], office:cfg().offices||[], jobLevel:JOBS().map(j => j.name)};
-  const adds = {dept:new Set(), division:new Set(), office:new Set(), jobLevel:new Set()};
+  const lists = {division:cfg().divisions||[], office:cfg().offices||[], jobLevel:JOBS().map(j => j.name)};
+  const adds = {division:new Set(), office:new Set(), jobLevel:new Set()};
   const g = (r, k) => C[k] == null ? "" : r[C[k]];
   const fileNos = new Set(I.rows.map(x => String(g(x.r,"empNo")).trim().toUpperCase()).filter(Boolean));
   for(const {line, r} of I.rows){
@@ -3372,7 +3373,7 @@ function validateImport(){
     if(key){ if(seen.has(key)) o.errors.push(`Employee ID repeats row ${seen.get(key)}`); else seen.set(key, line); }
     const gv = str("gender").toLowerCase(); o.gender = /^(f|female|p|perempuan|wanita|w)$/.test(gv) ? "F" : /^(m|male|l|laki.?laki|pria)$/.test(gv) ? "M" : ""; if(gv && !o.gender) o.warnings.push(`Gender “${str("gender")}” not recognised`);
     for(const k of ["birthDate","joinDate","cstart","cend"]){ const v = g(r,k); o[k] = v === "" ? "" : parseDateVal(v, true); if(v !== "" && !o[k]) (k === "joinDate" ? o.errors : o.warnings).push(`${TPL.find(c => c[0]===k)[1]} “${v}” isn't a valid date`); }
-    for(const k of ["dept","division","office","jobLevel"]){ const v = str(k); if(!v) continue; const c = canon(lists[k], v); if(c) o[k] = c; else if(I.addNew){ o[k] = v; adds[k].add(v); o.warnings.push(`New ${TPL.find(t => t[0]===k)[1].toLowerCase()} “${v}” will be added`); } else o.errors.push(`${TPL.find(t => t[0]===k)[1]} “${v}” isn't in Settings`); }
+    for(const k of ["division","office","jobLevel"]){ const v = str(k); if(!v) continue; const c = canon(lists[k], v); if(c) o[k] = c; else if(I.addNew){ o[k] = v; adds[k].add(v); o.warnings.push(`New ${TPL.find(t => t[0]===k)[1].toLowerCase()} “${v}” will be added`); } else o.errors.push(`${TPL.find(t => t[0]===k)[1]} “${v}” isn't in Settings`); }
     const sv = str("status").toLowerCase(); o.status = {probation:"Probation", active:"Active", aktif:"Active", resigned:"Resigned", keluar:"Resigned"}[sv] || ""; if(sv && !o.status) o.warnings.push(`Status “${str("status")}” not recognised`);
     const cv = str("ctype").toLowerCase(); o.ctype = {probation:"Probation", percobaan:"Probation", pkwt:"PKWT", contract:"PKWT", kontrak:"PKWT", pkwtt:"PKWTT", permanent:"PKWTT", tetap:"PKWTT"}[cv] || ""; if(cv && !o.ctype) o.warnings.push(`Contract type “${str("ctype")}” not recognised`);
     const hv = str("hrAdmin").toLowerCase(); o.hrAdmin = hv === "" ? null : /^(y|yes|ya|true|1)$/.test(hv);
@@ -3396,7 +3397,7 @@ function importPanel(){
   const I = S.ui.empImp, close = `<button class="ib plain" type="button" data-act="emp-imp-close" aria-label="Close import">${ic("x")}</button>`;
   const tools = `<div class="row"><button class="btn" type="button" data-act="emp-tpl">${ic("download")}Download template</button><button class="btn" type="button" data-act="emp-export">${ic("download")}Export current employees</button></div>`;
   if(!I || I.error || I.start) return `<section class="card"><div class="card-h"><span class="tile c1">${ic("upload")}</span><h2>Import employees</h2>${close}</div><div class="card-b stack">
-    <ol class="steps"><li><b>Download the template.</b> It contains the exact columns, an “Allowed values” sheet with your offices, divisions, departments and job levels, and a guide.</li>
+    <ol class="steps"><li><b>Download the template.</b> It contains the exact columns, an “Allowed values” sheet with your offices, divisions and job levels, and a guide.</li>
       <li><b>Fill one employee per row</b> and save as .xlsx. To bulk-update, export current employees, edit and re-upload.</li><li><b>Upload it here</b> and review the check before importing.</li></ol>
     ${tools}
     <label class="drop" id="emp-drop"><input type="file" id="emp-file" accept=".xlsx,.xls,.csv"><span class="tile c1">${ic("upload")}</span><b>Drop the filled template here or click to choose</b><span class="small muted">.xlsx, .xls or .csv</span></label>
@@ -3408,7 +3409,7 @@ function importPanel(){
     <div class="card-b stack">
       ${missing.length ? `<ul class="errs"><li>Required columns missing from the file: ${missing.map(esc).join(", ")}. Use the latest template.</li></ul>` : ""}
       <div class="grid kpis k4">${kpi("New employees", nNew, "will be created")}${kpi("Updates", nUpd, "existing Employee IDs")}${kpi("Rows with errors", bad, "will be skipped", bad ? "warn" : "")}${kpi("Warnings", V.rows.reduce((s,r) => s + r.warnings.length, 0), "imported with defaults")}</div>
-      <label class="chk"><input type="checkbox" id="emp-addnew" ${I.addNew?"checked":""} ${isAdmin()?"":"disabled"}><span>Add new offices, divisions, departments and job levels found in the file to Settings${isAdmin() ? "" : " (Admin only — ask Admin to add them in Settings → Organization)"}</span></label>
+      <label class="chk"><input type="checkbox" id="emp-addnew" ${I.addNew?"checked":""} ${isAdmin()?"":"disabled"}><span>Add new offices, divisions and job levels found in the file to Settings${isAdmin() ? "" : " (Admin only — ask Admin to add them in Settings → Organization)"}</span></label>
       <div class="tw" style="border:1px solid var(--line);border-radius:10px;max-height:420px;overflow:auto"><table class="t"><thead><tr><th>Row</th><th>Employee</th><th>Action</th><th>Division · Office</th><th>Job level</th><th>Check</th></tr></thead><tbody>
         ${V.rows.map(r => `<tr><td class="num">${r.line}</td><td><b style="font-weight:600">${esc(r.name||"—")}</b><br><span class="small muted">${esc(r.empNo||"no ID")} · ${esc(r.position||"")}</span></td>
           <td>${r.errors.length ? `<span class="pill p-rejected">Skip</span>` : r.action === "new" ? `<span class="pill p-approved">New</span>` : `<span class="pill p-info">Update</span>`}</td>
@@ -3429,7 +3430,7 @@ async function runImport(){
   for(const r of rows){
     const supId = r.supervisorNo ? ids.get(r.supervisorNo.toUpperCase()) || null : undefined;
     if(r.action === "new"){
-      const e = {id:ids.get(r.empNo.toUpperCase()), companyId:r.companyId || "", empNo:r.empNo, name:r.name, email:r.email, phone:r.phone, attName:r.attName || "", gender:r.gender, birthDate:r.birthDate||"", position:r.position, dept:r.dept, division:r.division, office:r.office,
+      const e = {id:ids.get(r.empNo.toUpperCase()), companyId:r.companyId || "", empNo:r.empNo, name:r.name, email:r.email, phone:r.phone, attName:r.attName || "", gender:r.gender, birthDate:r.birthDate||"", position:r.position, division:r.division, office:r.office,
         jobLevel:r.jobLevel, supervisorId:supId || null, joinDate:r.joinDate, status:r.status, exitDate:"", exitReason:"", notes:[], contracts:[], quotaLog:[]};
       e.role = roleFor(e.jobLevel, !!r.hrAdmin);
       const ct = {type:r.ctype, no:r.cno, start:r.cstart, end:r.ctype === "PKWTT" ? null : (r.cend || null)}; e.contract = ct; e.contracts = [ct];
@@ -3439,7 +3440,7 @@ async function runImport(){
       docs.push(e);
     } else {
       const e = clone(r.existing);
-      for(const k of ["companyId","name","email","phone","attName","gender","birthDate","position","dept","division","office","jobLevel","joinDate","status"]) if(r[k]) e[k] = r[k];
+      for(const k of ["companyId","name","email","phone","attName","gender","birthDate","position","division","office","jobLevel","joinDate","status"]) if(r[k]) e[k] = r[k];
       if(supId !== undefined) e.supervisorId = supId;
       e.role = roleFor(e.jobLevel, r.hrAdmin == null ? e.role === "hrd" : r.hrAdmin);
       if(r.ctype && r.cstart && (r.ctype !== e.contract?.type || r.cstart !== e.contract?.start)){
@@ -3550,8 +3551,8 @@ function vRecruitment(){
   const cands = S.D.candidates.filter(posF), rej = cands.filter(c => c.stage === "rejected");
   const pos = [...S.D.positions].sort((a,b) => (a.status === "open" ? 0 : a.status === "hold" ? 1 : 2) - (b.status === "open" ? 0 : b.status === "hold" ? 1 : 2) || (b.openedAt||"").localeCompare(a.openedAt||""));
   const posTable = `<section class="card"><div class="card-h"><span class="tile c5">${ic("brief")}</span><h2>Open positions</h2><span class="tag">${S.D.positions.filter(p => p.status === "open").length} open</span><span style="flex:1"></span>${isHR() ? `<button class="btn sm" type="button" data-act="pos-new">${ic("plus")}Add position</button>` : ""}</div>
-    ${pos.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Position</th><th>Department · Office</th><th class="r">Needed</th><th class="r">Applicants</th><th class="r">In process</th><th class="r">Hired</th><th>Status</th><th>Opened</th><th></th></tr></thead><tbody>${pos.map(p => { const st = POS_STATUS[p.status] || POS_STATUS.open, inP = posCands(p).filter(c => ACTIVE_STAGES.includes(c.stage)).length, h = posHired(p);
-      return `<tr><td data-l="Position"><b style="font-weight:600">${esc(p.title)}</b>${p.jdLink ? ` <a class="small" href="${esc(p.jdLink)}" target="_blank" rel="noopener noreferrer">Job description ↗</a>` : ""}</td><td data-l="Department">${esc(p.dept||"—")}${p.office ? ` · ${esc(p.office)}` : ""}</td>
+    ${pos.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Position</th><th>Division · Office</th><th class="r">Needed</th><th class="r">Applicants</th><th class="r">In process</th><th class="r">Hired</th><th>Status</th><th>Opened</th><th></th></tr></thead><tbody>${pos.map(p => { const st = POS_STATUS[p.status] || POS_STATUS.open, inP = posCands(p).filter(c => ACTIVE_STAGES.includes(c.stage)).length, h = posHired(p);
+      return `<tr><td data-l="Position"><b style="font-weight:600">${esc(p.title)}</b>${p.jdLink ? ` <a class="small" href="${esc(p.jdLink)}" target="_blank" rel="noopener noreferrer">Job description ↗</a>` : ""}</td><td data-l="Division">${esc(divOf(p)||"—")}${p.office ? ` · ${esc(p.office)}` : ""}</td>
         <td data-l="Needed" class="r num">${Number(p.headcount)||1}</td><td data-l="Applicants" class="r num"><b style="font-weight:600">${Number(p.applicants)||0}</b>${isHR() && p.status !== "closed" ? ` <button class="btn sm" type="button" data-act="pos-app" data-id="${p.id}" title="One more applicant">+1</button>` : ""}</td>
         <td data-l="In process" class="r num"><button class="btn link" type="button" data-act="rec-pos" data-v="${p.id}">${inP}</button></td><td data-l="Hired" class="r num">${h} / ${Number(p.headcount)||1}</td>
         <td data-l="Status"><span class="pill ${h >= (Number(p.headcount)||1) && p.status === "open" ? "p-info" : st[1]}">${h >= (Number(p.headcount)||1) && p.status === "open" ? "Filled — close it?" : st[0]}</span></td><td data-l="Opened" class="nw">${fmt(p.openedAt)}</td>
@@ -3566,7 +3567,7 @@ function vRecruitment(){
   <div class="kan">${STAGES.map(([k,l]) => { const list = cands.filter(c => c.stage === k).sort((a,b) => (b.appliedAt||"").localeCompare(a.appliedAt||""));
     return `<div class="kcol ${on===k?"on":""}" data-drop="${k}"><h3>${l}<span class="badge zero">${list.length}</span></h3>${list.map(c => `<button class="kc" type="button" data-act="cand-open" data-id="${c.id}" ${isHR() && k !== "hired" ? `draggable="true" data-drag="${c.id}"` : ""}>
       <div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)}</span></div></div>
-      <div class="row" style="gap:6px"><span class="tag">${esc(c.dept)}</span><span class="tag">${esc(c.source)}</span>${(c.docs||[]).length ? `<span class="tag">📎 ${c.docs.length}</span>` : ""}</div>
+      <div class="row" style="gap:6px">${divOf(c) ? `<span class="tag">${esc(divOf(c))}</span>` : ""}<span class="tag">${esc(c.source)}</span>${(c.docs||[]).length ? `<span class="tag">📎 ${c.docs.length}</span>` : ""}</div>
       ${ivOf(c, k).length ? `<div class="ivst">${ivOf(c, k).map(i => { const f = fbOf(c).find(x => x.empId === i.empId && x.stage === k);
         return !f ? `<div class="ivs wait"><b>⏳ Waiting for interview result</b><span>${esc(nm(i.empId))}</span></div>`
           : f.decision === "approve" ? `<div class="ivs ok"><b>✓ Approved — proceed to next stage</b><span>by ${esc(nm(i.empId))}${f.comment ? ` · “${esc(f.comment.slice(0, 70))}${f.comment.length > 70 ? "…" : ""}”` : ""}</span></div>`
@@ -3576,7 +3577,7 @@ function vRecruitment(){
   ${rej.length ? `<section class="card"><div class="card-h"><h2>Not continued</h2><span class="tag">${rej.length}</span></div><div class="list">${rej.map(c => { const r = c.rejection || {}; return `<button class="li res" type="button" data-act="cand-open" data-id="${c.id}" style="border-top:1px solid var(--line)"><div class="who">${av(c.id,"sm")}<div><b>${esc(c.name)}</b><span>${esc(c.position)}${r.from ? ` · stopped at ${esc(stName(r.from))}` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</span></div></div><span style="flex:1"></span><span class="pill p-rejected">${esc(rejName(r.reason))}</span></button>`; }).join("")}</div></section>` : ""}
   ${isHR() ? dropReport(fp) : ""}`;
 }
-const posBlank = id => ({id, title:"", dept:"", office:"", headcount:1, applicants:0, status:"open", openedAt:today(), jdLink:"", notes:""});
+const posBlank = id => ({id, title:"", division:"", office:"", headcount:1, applicants:0, status:"open", openedAt:today(), jdLink:"", notes:""});
 /* Drop-off report: where in the pipeline candidates stop and why (filter: period + position) */
 function dropReport(fp){
   const per = S.ui.rejPer || "12m", from = per === "all" ? "" : per === "12m" ? addDays(today(), -365) : per + "-01-01", to = per === "all" || per === "12m" ? "9999" : per + "-12-31";
@@ -3598,7 +3599,7 @@ function dropReport(fp){
 }
 async function rejExport(){
   let X; try { X = await loadXLSX(); } catch(e){ toast("Couldn't load the Excel tool. Try again."); return; }
-  const rows = rejEvents(S.D.candidates).sort((a,b) => b.at.localeCompare(a.at)).map(e => ({"Date":e.at, "Candidate":e.c.name, "Position":e.c.position, "Department":e.c.dept, "Source":e.c.source, "Applied on":e.c.appliedAt,
+  const rows = rejEvents(S.D.candidates).sort((a,b) => b.at.localeCompare(a.at)).map(e => ({"Date":e.at, "Candidate":e.c.name, "Position":e.c.position, "Division":divOf(e.c), "Source":e.c.source, "Applied on":e.c.appliedAt,
     "Stopped at":e.from ? stName(e.from) : "Unknown", "Reason":rejName(e.reason), "Side":rejSide(e.reason), "Details":e.note, "Marked by":e.by ? nm(e.by) : "", "Current stage":stName(e.c.stage)}));
   if(!rows.length){ toast("Nothing to export yet."); return; }
   const wb = X.utils.book_new(), ws = X.utils.json_to_sheet(rows); ws["!cols"] = [10,24,22,18,12,11,16,34,18,50,18,16].map(w => ({wch:w}));
@@ -3643,7 +3644,7 @@ function mIv(){
   const fst = ivStage(c), k = "iv-"+c.id, mine = fst && fbOf(c).find(f => f.empId === S.me && f.stage === fst), canAct = !!fst && ivOf(c, fst).some(i => i.empId === S.me), editing = !mine || S.ui.ivEdit === c.id;
   return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h"><span class="tile c5">${ic("brief")}</span><h2>${esc(c.name)}</h2><span class="pill p-info">${esc(stName(c.stage))}</span><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b stack">${stageBar(c, false)}
-    <div class="kv"><div><span>Position</span>${esc(c.position)}</div><div><span>Department</span>${esc(c.dept||"—")}</div><div><span>Interview date</span>${c.interviewAt ? fmt(c.interviewAt) : "Ask HR"}</div><div><span>Email</span>${esc(c.email||"—")}</div><div><span>Phone</span>${esc(c.phone||"—")}</div><div><span>Source</span>${esc(c.source||"—")}</div></div>
+    <div class="kv"><div><span>Position</span>${esc(c.position)}</div><div><span>Division</span>${esc(divOf(c)||"—")}</div><div><span>Interview date</span>${c.interviewAt ? fmt(c.interviewAt) : "Ask HR"}</div><div><span>Email</span>${esc(c.email||"—")}</div><div><span>Phone</span>${esc(c.phone||"—")}</div><div><span>Source</span>${esc(c.source||"—")}</div></div>
     <div><h3 class="sub">Documents</h3>${docLinks(c)}</div>
     ${(() => { const ns = STAGES.map(([st]) => [st, stageNote(c, st)]).filter(x => x[1]); return ns.length ? `<div><h3 class="sub">Notes from HR</h3>${ns.map(([st, t]) => `<p style="white-space:pre-wrap;margin:0 0 6px"><span class="muted">${esc(stName(st))}:</span> ${esc(t)}</p>`).join("")}</div>` : ""; })()}
     <div><h3 class="sub">Interview history</h3>${ivTimeline(c)}</div>
@@ -3673,11 +3674,11 @@ async function ivDecide(id, decision){
 function mPos(){
   if(!S.modal.id && !S.modal.nid) S.modal.nid = uid("pos");
   const p = S.D.positions.find(x => x.id === S.modal.id) || posBlank(S.modal.nid);
-  const k = "pos-"+p.id, isNew = !S.D.positions.some(x => x.id === p.id), depts = [...new Set(E().map(e => e.dept).filter(Boolean))], offices = cfg().offices || [...new Set(E().map(e => e.office).filter(Boolean))];
+  const k = "pos-"+p.id, isNew = !S.D.positions.some(x => x.id === p.id), offices = cfg().offices || [...new Set(E().map(e => e.office).filter(Boolean))];
   const f = (n, l, type="text", extra="", more="") => `<label class="f ${extra}"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k,n,p[n] ?? ""))}" ${more}></label>`;
   return `<form data-draft="${k}" data-submit="pos" data-id="${p.id}" novalidate><div class="md-h"><span class="tile c5">${ic("brief")}</span><h2>${isNew ? "New position" : esc(p.title)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b"><div class="fields">${f("title","Position","text","full")}
-    <label class="f"><span>Department</span><input type="text" name="dept" list="dl-pdept" value="${esc(dv(k,"dept",p.dept||""))}"><datalist id="dl-pdept">${depts.map(d => `<option value="${esc(d)}">`).join("")}</datalist></label>
+    ${orgSelect(k,"division","Division","divisions",divOf(p))}
     <label class="f"><span>Office</span><select name="office"><option value="">—</option>${offices.map(o => `<option ${dv(k,"office",p.office||"")===o?"selected":""}>${esc(o)}</option>`).join("")}</select></label>
     ${f("headcount","People needed","number","",'min="1" max="999"')}${f("applicants","Applicants so far","number","",'min="0" max="99999"')}
     <label class="f"><span>Status</span><select name="status">${Object.entries(POS_STATUS).map(([v,[l]]) => `<option value="${v}" ${dv(k,"status",p.status)===v?"selected":""}>${l}</option>`).join("")}</select></label>
@@ -3691,10 +3692,10 @@ const safeUrl = u => { const v = String(u||"").trim(); return /^https?:\/\/[^\s<
 async function savePos(id){
   const k = "pos-"+id, p0 = S.D.positions.find(x => x.id === id) || Object.assign(posBlank(id), {kind:"position", createdAt:new Date().toISOString(), createdBy:S.me});
   const p = clone(p0); p.kind = "position";
-  for(const n of ["title","dept","office","status","openedAt","jdLink","notes"]) p[n] = (dv(k,n,p0[n]||"")||"").toString().trim();
+  for(const n of ["title","division","office","status","openedAt","jdLink","notes"]) p[n] = (dv(k,n,(n === "division" ? divOf(p0) : p0[n])||"")||"").toString().trim();
   p.headcount = Math.max(1, Math.round(Number(dv(k,"headcount",p0.headcount ?? 1))) || 1); p.applicants = Math.max(0, Math.round(Number(dv(k,"applicants",p0.applicants ?? 0))) || 0);
   if(!POS_STATUS[p.status]) p.status = "open";
-  if(!p.title || !p.dept){ S.ui.posErr = "Position and department are required."; renderModal(); return; }
+  if(!p.title || !p.division){ S.ui.posErr = "Position and division are required."; renderModal(); return; }
   if(p.jdLink && !safeUrl(p.jdLink)){ S.ui.posErr = "The link must start with https:// (or http://)."; renderModal(); return; }
   if(p.status === "closed" && p0.status !== "closed") p.closedAt = today();
   S.ui.posErr = ""; S.modal = null; delete S.drafts[k];
@@ -3702,8 +3703,8 @@ async function savePos(id){
 }
 function mCand(){
   if(!S.modal.id && !S.modal.nid) S.modal.nid = uid("c");   // stable id while the "new candidate" form is open, so typed text survives re-renders
-  const c = S.D.candidates.find(x => x.id === S.modal.id) || {id:S.modal.nid, name:"", email:"", phone:"", position:"", dept:"", source:"LinkedIn", stage:"int1", appliedAt:today(), interviewAt:"", notes:"", positionId:S.ui.recPos || ""};
-  const k = "cand-"+c.id, isNew = !S.D.candidates.some(x => x.id === c.id), ro0 = !isHR(), depts = [...new Set(E().map(e => e.dept))];
+  const c = S.D.candidates.find(x => x.id === S.modal.id) || {id:S.modal.nid, name:"", email:"", phone:"", position:"", division:"", source:"LinkedIn", stage:"int1", appliedAt:today(), interviewAt:"", notes:"", positionId:S.ui.recPos || ""};
+  const k = "cand-"+c.id, isNew = !S.D.candidates.some(x => x.id === c.id), ro0 = !isHR();
   /* data from a stage the candidate has left is locked — only new document links can still be added */
   const locked = !isNew && c.stage !== "int1", ro = ro0 || locked, closedC = ["hired","rejected"].includes(c.stage);
   const f = (n, l, type="text", extra="") => `<label class="f ${extra}"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k,n,c[n]||""))}" ${ro?"disabled":""}></label>`;
@@ -3717,15 +3718,15 @@ function mCand(){
   <div class="md-b">${isNew ? "" : stageBar(c, !ro0)}${locked ? `<div class="note">${ic("shield")}<div>Details from earlier stages are locked so the history stays as it was. You can still ${closedC ? "" : `write the notes${IV_STAGES.includes(c.stage) ? " and interviewers" : ""} for <b>${esc(stName(c.stage))}</b> and `}add document links.</div></div>` : ""}<div class="fields">${f("name","Full name","text","full")}${f("email","Email","email")}${f("phone","Phone","tel")}
     ${openP.length ? `<label class="f"><span>Open position</span><select name="positionId" data-rerender="1" ${ro||c.stage==="hired"?"disabled":""}><option value="">— Other (type below) —</option>${openP.map(p => `<option value="${p.id}" ${pid===p.id?"selected":""}>${esc(p.title)}${p.office?` · ${esc(p.office)}`:""}</option>`).join("")}</select></label>` : ""}
     ${pid ? "" : f("position","Position applied")}
-    <label class="f"><span>Department</span><input type="text" name="dept" list="dl-dept" value="${esc(dv(k,"dept",c.dept || S.D.positions.find(p => p.id === pid)?.dept || ""))}" ${ro?"disabled":""}><datalist id="dl-dept">${depts.map(d => `<option value="${esc(d)}">`).join("")}</datalist></label>
+    ${orgSelect(k,"division","Division","divisions",divOf(c) || divOf(S.D.positions.find(p => p.id === pid)), ro?"disabled":"")}
     <label class="f"><span>Source</span><select name="source" ${ro?"disabled":""}>${["LinkedIn","Jobstreet","Glints","Referral","Walk-in","Website","Other"].map(s => `<option ${dv(k,"source",c.source)===s?"selected":""}>${s}</option>`).join("")}</select></label>
     ${f("appliedAt","Applied on","date")}${["int1","int2"].includes(c.stage) ? `<label class="f"><span>Interview date · ${esc(stName(c.stage))}</span><input type="date" name="interviewAt" value="${esc(dv(k,"interviewAt",c.interviewAt||""))}" ${ro0?"disabled":""}></label>` : ""}
     ${closedC ? "" : `<label class="f full"><span>HR notes · ${esc(stName(isNew ? "int1" : c.stage))}</span><textarea name="snote" ${ro0?"disabled":""} placeholder="What happened in this stage — impressions, salary expectation, next steps">${esc(dv(k,"snote",stageNote(c, isNew ? "int1" : c.stage)))}</textarea><small>Locked when the candidate moves to the next stage.</small></label>`}</div>
-    ${(() => { const st = c.stage; /* interviewers only exist for the interview stages */ if(isNew || !IV_STAGES.includes(st)) return ""; const ro = ro0, pool = ivPool({dept:dv(k,"dept",c.dept)}), cur = new Set(ivOf(c, st).map(i => i.empId)), extra = S.drafts[k]?._ivExtra || [];
-      const box = e => `<label class="chk"><input type="checkbox" name="iv:${e.id}" ${dv(k,"iv:"+e.id, cur.has(e.id))?"checked":""} ${ro?"disabled":""}><span>${esc(e.name)} <span class="muted">· ${esc(e.position||"")}${e.dept ? ` · ${esc(e.dept)}` : ""}</span>${S.mode === "db" && !e.userId ? ` <span class="pill p-pending">no HRM account yet</span>` : ""}</span></label>`;
+    ${(() => { const st = c.stage; /* interviewers only exist for the interview stages */ if(isNew || !IV_STAGES.includes(st)) return ""; const ro = ro0, pool = ivPool({division:dv(k,"division",divOf(c))}), cur = new Set(ivOf(c, st).map(i => i.empId)), extra = S.drafts[k]?._ivExtra || [];
+      const box = e => `<label class="chk"><input type="checkbox" name="iv:${e.id}" ${dv(k,"iv:"+e.id, cur.has(e.id))?"checked":""} ${ro?"disabled":""}><span>${esc(e.name)} <span class="muted">· ${esc(e.position||"")}${divOf(e) ? ` · ${esc(divOf(e))}` : ""}</span>${S.mode === "db" && !e.userId ? ` <span class="pill p-pending">no HRM account yet</span>` : ""}</span></label>`;
       const shown = pool.near.concat(pool.other.filter(e => cur.has(e.id) || extra.includes(e.id)));
       return `<div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Interviewers · ${esc(stName(st))}</h3><p class="small muted" style="margin:0">Tick the manager or supervisor who interviews this candidate. They get a task in the HRM, can see the documents and the history, and approve or reject the candidate.</p>
-        ${shown.length ? shown.map(box).join("") : `<p class="small muted" style="margin:0">No manager or supervisor found in ${esc(dv(k,"dept",c.dept) || "this department")}.</p>`}
+        ${shown.length ? shown.map(box).join("") : `<p class="small muted" style="margin:0">No manager or supervisor found in ${esc(dv(k,"division",divOf(c)) || "this division")}.</p>`}
         ${ro ? "" : `<select data-ivadd="${k}" aria-label="Add another interviewer" style="max-width:320px"><option value="">+ Another manager / supervisor…</option>${pool.other.filter(e => !shown.includes(e)).map(e => `<option value="${e.id}">${esc(e.name)} — ${esc(e.position||"")}</option>`).join("")}</select>`}</div>`; })()}
     ${isNew ? "" : `<div class="stack" style="gap:8px;margin-top:6px"><h3 class="sub" style="margin:0">Interview history</h3>${ivTimeline(c)}
       ${!ro0 && ivStage(c) ? fbOf(c).filter(f => f.stage === ivStage(c) && f.decision === "reject").map(f => `<div><button class="btn sm" type="button" data-act="iv-askagain" data-id="${c.id}" data-v="${f.empId}">${ic("edit")}Ask ${esc(first(f.empId))} to review the answer again</button></div>`).join("") : ""}</div>`}
@@ -3739,8 +3740,8 @@ async function saveCand(id){
   const k = "cand-"+id, c0 = S.D.candidates.find(x => x.id === id) || {id, stage:"int1", appliedAt:today(), source:"LinkedIn"};
   const c = Object.assign(clone(c0), {});
   const isNewC = !S.D.candidates.some(x => x.id === id), locked = !isNewC && c0.stage !== "int1", closedC = ["hired","rejected"].includes(c0.stage);
-  if(!locked){ for(const n of ["name","email","phone","position","dept","source","appliedAt","positionId"]) c[n] = (dv(k,n,c0[n]||"")||"").toString().trim();
-    const P = S.D.positions.find(p => p.id === c.positionId); if(P){ c.position = P.title; if(!c.dept) c.dept = P.dept || ""; } else c.positionId = ""; }
+  if(!locked){ for(const n of ["name","email","phone","position","division","source","appliedAt","positionId"]) c[n] = (dv(k,n,(n === "division" ? divOf(c0) : c0[n])||"")||"").toString().trim();
+    const P = S.D.positions.find(p => p.id === c.positionId); if(P){ c.position = P.title; if(!c.division) c.division = divOf(P); } else c.positionId = ""; }
   c.stage = c0.stage || "int1";
   if(["int1","int2"].includes(c.stage)) c.interviewAt = (dv(k,"interviewAt",c0.interviewAt||"")||"").toString().trim();
   if(!closedC){ const sn = (dv(k,"snote",stageNote(c0, c.stage))||"").toString().trim(); c.stageNotes = Object.assign({}, c0.stageNotes || {}, {[c.stage]:sn}); if(c.stage === "int1") c.notes = sn; }
@@ -3756,7 +3757,7 @@ async function saveCand(id){
     c.interviewers = c.interviewers.map(i => Object.assign({}, i, {uid:i.uid || emp(i.empId)?.userId || ""}));
     c.interviewerUids = [...new Set(c.interviewers.map(i => i.uid).filter(Boolean))];
   }
-  if(!c.name || !c.position || !c.dept){ S.ui.candErr = "Name, position and department are required."; render(); return; }
+  if(!c.name || !c.position || !c.division){ S.ui.candErr = "Name, position and division are required."; render(); return; }
   S.ui.candErr = ""; S.modal = null; delete S.drafts[k];
   await run(async () => { await store.put("candidates", c); audit("candidate_saved", c.name, c.stage + (added.length ? ` · interviewers + ${added.map(nm).join(", ")}` : ""));
     for(const id of added) await notify(id, `Interview: ${c.name}`, `${c.position} · ${stName(c.stage)}${c.interviewAt ? " · " + fmt(c.interviewAt) : ""}`, "interviews", c.id, "interview_assigned",
@@ -3779,9 +3780,9 @@ function joinShift(e0, nj){
 function mEmp(){
   const fromCand = S.modal.cand ? S.D.candidates.find(c => c.id === S.modal.cand) : null;
   const e0 = S.modal.id ? emp(S.modal.id) : null, isNew = !e0, k = "emp-" + (S.modal.id || S.modal.cand || "new");
-  const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", dept:fromCand?.dept||"", gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Probation", companyId:"", empNo:""};
+  const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", division:divOf(fromCand), gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Probation", companyId:"", empNo:""};
   if(isNew) base.empNo = nextEmpNo(dv(k,"companyId",""));
-  const depts = [...new Set(E().map(e => e.dept))], coV = dv(k,"companyId",base.companyId||"");
+  const coV = dv(k,"companyId",base.companyId||"");
   const f = (n, l, type="text", cls="") => `<label class="f ${cls}"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k,n,base[n]||""))}"></label>`;
   const ctype = dv(k,"ctype","Probation"), cstart = dv(k,"cstart", dv(k,"joinDate",base.joinDate));
   return `<form data-draft="${k}" data-submit="emp" novalidate><div class="md-h"><span class="tile c1">${ic("user")}</span><h2>${fromCand ? `Hire ${esc(fromCand.name)}` : isNew ? "Add employee" : `Edit ${esc(e0.name)}`}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
@@ -3789,7 +3790,7 @@ function mEmp(){
     <label class="f"><span>Company (PT)</span><select name="companyId" data-rerender="1"><option value="">Select company</option>${COS().map(c => `<option value="${c.id}" ${coV===c.id?"selected":""}>${esc(c.name)}</option>`).join("")}</select>${!isNew && e0.companyId && coV !== e0.companyId ? `<small>Moving to another PT keeps the Employee ID — give a new one in Settings → Company → Assign new Employee IDs.</small>` : ""}</label>
     <label class="f"><span>Employee ID</span><input type="text" name="empNo" value="${esc(dv(k,"empNo",base.empNo||""))}" ${isNew && !coV ? `placeholder="Choose the PT first"` : ""}>${isNew ? `<small>Filled in automatically for the chosen PT.</small>` : (e0.formerEmpNos||[]).length ? `<small>Earlier ID: ${esc(e0.formerEmpNos.join(", "))}</small>` : ""}</label>${f("email","Work email","email")}${f("phone","Phone","tel")}${f("attName","Name on attendance machine")}
     <label class="f"><span>Gender</span><select name="gender"><option value="">—</option><option value="F" ${dv(k,"gender",base.gender)==="F"?"selected":""}>Female</option><option value="M" ${dv(k,"gender",base.gender)==="M"?"selected":""}>Male</option></select></label>
-    ${f("position","Position")}${orgSelect(k,"dept","Department","departments",base.dept)}${orgSelect(k,"division","Division","divisions",base.division)}${orgSelect(k,"office","Office","offices",base.office)}
+    ${f("position","Position")}${orgSelect(k,"division","Division","divisions",base.division)}${orgSelect(k,"office","Office","offices",base.office)}
     <label class="f"><span>Working hours</span><select name="workMode"><option value="" ${!dv(k,"workMode",base.workMode||"")?"selected":""}>Follow the PT${coById(coV) ? ` (${coSched(coById(coV)).mode === "shift" ? "shifts" : "office hours"})` : ""}</option><option value="office" ${dv(k,"workMode",base.workMode||"")==="office"?"selected":""}>Office hours</option><option value="shift" ${dv(k,"workMode",base.workMode||"")==="shift"?"selected":""}>Shifts (roster)</option></select></label>
     <label class="f"><span>Public holidays</span><select name="holCal">${Object.entries(HCAL).map(([c, l]) => `<option value="${c}" ${(dv(k,"holCal",base.holCal||"ID")) === c ? "selected" : ""}>${l} (${c})</option>`).join("")}</select><small>Which country's public holidays count as days off for this person.</small></label>
     <label class="f"><span>Direct supervisor</span><select name="supervisorId"><option value="">None</option>${E().filter(x => x.id !== e0?.id).map(x => `<option value="${x.id}" ${dv(k,"supervisorId",base.supervisorId||"")===x.id?"selected":""}>${esc(x.name)} — ${esc(x.position)}</option>`).join("")}</select></label>
@@ -3865,7 +3866,7 @@ function rsState(){
   const last = addDays(iso(new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 1)), -1), dds = []; for(let d = `${ym}-01`; d <= last; d = addDays(d, 1)) dds.push(d);
   let people = E().filter(e => e.companyId === coId && usesShift(e) && e.status !== "Resigned" && (!e.joinDate || e.joinDate <= last) && (!S.ui.rsOff || e.office === S.ui.rsOff));
   if(team) people = people.filter(e => team.has(e.id));
-  people.sort((a,b) => (a.dept||"").localeCompare(b.dept||"") || a.name.localeCompare(b.name));
+  people.sort((a,b) => divOf(a).localeCompare(divOf(b)) || a.name.localeCompare(b.name));
   const key = `${coId}_${ym}`, ed = (S.ui.rsEdit || {})[key] || {};
   const val = (eid, d) => { const dd = d.slice(8,10), x = ed[eid]?.[dd]; return x !== undefined ? x : (rosterDoc(eid, ym)?.days?.[dd] || ""); };
   const lastSaved = people.map(e => rosterDoc(e.id, ym)).filter(Boolean).sort((a,b) => (b.updatedAt||"").localeCompare(a.updatedAt||""))[0] || null;
@@ -3889,7 +3890,7 @@ function vRoster(){
     ${!shifts.length ? `<div class="note warn">${ic("alert")}<div>No shifts defined for ${esc(co.code)} yet — add them in Settings → Attendance → Working hours per company.</div></div>` : ""}` : "";
   const dow = d => DOWL[parse(d).getDay()].slice(0, 2);
   const grid = st.people.length ? `<div class="tw rs-wrap"><table class="t rs"><thead><tr><th class="rs-n">Employee</th>${st.dds.map(d => `<th class="${hol[d] ? "rs-hol" : ""} ${[0,6].includes(parse(d).getDay()) ? "rs-we" : ""}" title="${esc(hol[d] || "")}">${Number(d.slice(8))}<span>${dow(d)}</span></th>`).join("")}<th class="r">Shifts</th></tr></thead><tbody>
-      ${st.people.map(e => `<tr><td class="rs-n"><b>${esc(e.name)}</b><span class="small muted">${esc(e.empNo)}${e.dept ? " · " + esc(e.dept) : ""}</span></td>${st.dds.map(d => `<td class="rsc ${canRoster(e) ? "ed" : ""} ${d === today() ? "rs-today" : ""}" ${canRoster(e) ? `data-rsc="${e.id}|${d.slice(8,10)}"` : ""}>${rsCell(st.val(e.id, d))}</td>`).join("")}
+      ${st.people.map(e => `<tr><td class="rs-n"><b>${esc(e.name)}</b><span class="small muted">${esc(e.empNo)}${divOf(e) ? " · " + esc(divOf(e)) : ""}</span></td>${st.dds.map(d => `<td class="rsc ${canRoster(e) ? "ed" : ""} ${d === today() ? "rs-today" : ""}" ${canRoster(e) ? `data-rsc="${e.id}|${d.slice(8,10)}"` : ""}>${rsCell(st.val(e.id, d))}</td>`).join("")}
         <td class="r num">${st.dds.filter(d => { const v = st.val(e.id, d); return v && v !== "off"; }).length}</td></tr>`).join("")}
       <tr class="rs-sum"><td class="rs-n small muted">On duty</td>${st.dds.map(d => `<td class="small">${shifts.map(x => { const n = st.people.filter(e => st.val(e.id, d) === x.id).length; return n ? `<div style="color:${esc(x.color)}">${esc(x.code)}${n}</div>` : ""; }).join("")}</td>`).join("")}<td></td></tr>
     </tbody></table></div>` : `<div class="empty">${edit ? `Nobody in ${esc(co.name)} works in shifts yet.` : "You're not on a shift roster."}</div>`;
@@ -3974,9 +3975,9 @@ async function saveShift(id){
   const list = (cfg().shifts || []).filter(o => o.id !== x.id).concat([x]); S.ui.shiftErr = ""; S.modal = null; delete S.drafts[k];
   await setCfg("shifts", list);
 }
-function orgSelect(k, name, label, list, cur){
+function orgSelect(k, name, label, list, cur, more=""){
   const opts = [...new Set((cfg()[list]||[]).concat(cur ? [cur] : []))], v = dv(k, name, cur || "");
-  return `<label class="f"><span>${label}</span><select name="${name}"><option value="">Select ${label.toLowerCase()}</option>${opts.map(o => `<option ${v===o?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
+  return `<label class="f"><span>${label}</span><select name="${name}" ${more}><option value="">Select ${label.toLowerCase()}</option>${opts.map(o => `<option ${v===o?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
 }
 function staleRev(id){
   const cur = S.R.employees.find(x => x.id === id);
@@ -4030,17 +4031,17 @@ async function saveEmp(){
   const fromCand = S.modal.cand ? S.D.candidates.find(c => c.id === S.modal.cand) : null, e0 = S.modal.id ? emp(S.modal.id) : null;
   if(e0 && staleRev(e0.id)) return;
   const k = "emp-" + (S.modal.id || S.modal.cand || "new");
-  const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", dept:fromCand?.dept||"", gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Probation", companyId:"", empNo:""};
+  const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", division:divOf(fromCand), gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Probation", companyId:"", empNo:""};
   if(!e0) base.empNo = nextEmpNo(dv(k,"companyId",""));
   const e = e0 ? clone(e0) : {id:uid("e"), contracts:[], notes:[]};
-  for(const n of ["workMode","companyId","name","empNo","email","phone","gender","position","dept","supervisorId","role","joinDate","birthDate","status","exitDate","exitReason","office","division","jobLevel","attName","address","holCal"]) e[n] = (dv(k,n,base[n]||"")||"").toString().trim();
+  for(const n of ["workMode","companyId","name","empNo","email","phone","gender","position","supervisorId","role","joinDate","birthDate","status","exitDate","exitReason","office","division","jobLevel","attName","address","holCal"]) e[n] = (dv(k,n,base[n]||"")||"").toString().trim();
   if(!HCAL[e.holCal]) e.holCal = "ID";
   if(isHR()) e.payroll = !!dv(k,"payroll",!!base.payroll);
   e.role = roleFor(e.jobLevel, isAdmin() ? !!dv(k,"hrAdmin",base.role==="hrd") : base.role === "hrd");
   if(!e.jobLevel){ S.ui.empErr = "Choose a job level."; render(); return; }
   if(e.status !== "Resigned"){ e.exitDate = ""; e.exitReason = ""; } else if(!e.exitDate){ S.ui.empErr = "Add the last working day for a resigned employee."; render(); return; }
   e.supervisorId = e.supervisorId || null;
-  if(!e.name || !e.position || !e.dept || !e.joinDate || !e.office || !e.division){ S.ui.empErr = "Name, position, department, division, office and join date are required."; render(); return; }
+  if(!e.name || !e.position || !e.joinDate || !e.office || !e.division){ S.ui.empErr = "Name, position, division, office and join date are required."; render(); return; }
   if(COS().length && !coById(e.companyId)){ S.ui.empErr = "Choose the company (PT)."; render(); return; }
   if(!e.empNo){ S.ui.empErr = "Add the Employee ID."; render(); return; }
   e.empNo = e.empNo.toUpperCase();
@@ -4069,7 +4070,7 @@ async function saveEmp(){
     audit(e0 ? "employee_updated" : fromCand ? "employee_hired" : "employee_created", `${e.empNo} ${e.name}`, e0 ? "changed: " + changed.join(", ") + (shifted ? ` · contract moved: ${shifted}` : "") : "");
     if(fromCand){ const c = clone(fromCand); c.stage = "hired"; c.employeeId = e.id; await store.put("candidates", c); }
     if(!e0 && e.supervisorId) await notify(e.supervisorId, `New team member: ${e.name}`, `${e.position} · starts ${fmt(e.joinDate)}`, "profile", e.id, "team_member",
-      {heading:`${e.name} is joining your team`, intro:`${e.name} was added to the HRM with you as their direct supervisor.`, rows:[["Position", e.position || "—"], ["Department", e.dept || "—"], ["Office", e.office || "—"], ["Start date", fmt(e.joinDate)]], tone:"ok", cta:{label:"View profile", go:"profile", ref:e.id}});
+      {heading:`${e.name} is joining your team`, intro:`${e.name} was added to the HRM with you as their direct supervisor.`, rows:[["Position", e.position || "—"], ["Division", divOf(e) || "—"], ["Office", e.office || "—"], ["Start date", fmt(e.joinDate)]], tone:"ok", cta:{label:"View profile", go:"profile", ref:e.id}});
   }, fromCand ? `${e.name} hired as ${e.empNo}.` : `${e.name} saved.`);
   if(!e0) go("profile", {id:e.id});
   if(autoInvite() && (!e0 || (e0.email || "").toLowerCase() !== (e.email || "").toLowerCase()) && canInvite(emp(e.id))) inviteEmp(e.id);
@@ -4268,8 +4269,8 @@ function vSettings(){
         <label class="f"><span>Tagline under the name</span><input type="text" data-cfg="company.tagline" value="${esc(c.tagline)}" ${ro?"disabled":""}></label></div></div>
       ${companiesSection(ro)}`;
   } else if(tab === "org"){
-    body = `<div class="card-b"><p class="muted">Offices, divisions and departments used on employee profiles, filters and reports. Renaming updates every employee who uses that name. An entry can only be removed when no employee uses it.</p></div>
-      ${jobSection(ro)}${orgSection("offices", ro)}${orgSection("divisions", ro)}${orgSection("departments", ro)}`;
+    body = `<div class="card-b"><p class="muted">Offices and divisions used on employee profiles, filters and reports. Renaming updates every employee who uses that name. An entry can only be removed when no employee uses it.</p></div>
+      ${jobSection(ro)}${orgSection("offices", ro)}${orgSection("divisions", ro)}`;
   } else if(tab === "attendance"){
     const sc = sched();
     body = `<div class="card-b stack"><p class="muted">Used to calculate late arrivals, early leave and absences in the Attendance Report.</p>
@@ -4313,7 +4314,7 @@ async function setCfg(path, value){
 
 /* ================= modal & render ================= */
 /* ---- forms: required fields (*), shake on missing, confirm before an accidental close ---- */
-const REQ = {cand:["name"], pos:["title","dept"], emp:["companyId","empNo","name","position","dept","division","office","jobLevel","joinDate","exitDate"], task:["kind","title","period","supervisorId","due"],
+const REQ = {cand:["name"], pos:["title","division"], emp:["companyId","empNo","name","position","division","office","jobLevel","joinDate","exitDate"], task:["kind","title","period","supervisorId","due"],
   rem:["title","date"], ann:["title","body"], quota:["amount","reason"], contract:["type","start","end"], ctedit:["start","end"], note:["text","date"], review:["strengths","improvements"], hol:["date","name"], link:["no","name"], apply:["start","end"]};
 function decorate(root){
   if(!root) return;
@@ -4925,7 +4926,7 @@ document.addEventListener("click", async ev => {
     case "cand-open": S.ui.candErr = ""; S.modal = {kind:"cand", id}; renderModal(); return;
     case "hire": S.ui.empErr = ""; S.modal = {kind:"emp", cand:id}; renderModal(); return;
     case "emp-new": S.ui.empErr = ""; S.modal = {kind:"emp"}; renderModal(); return;
-    case "first-hr": S.ui.empErr = ""; S.drafts["emp-new"] = {hrAdmin:isAdmin(), jobLevel:"Supervisor", position:"HR Manager", dept:"Human Resources", status:"Active", ctype:"PKWTT", joinDate:today()}; S.modal = {kind:"emp"}; renderModal(); return;
+    case "first-hr": S.ui.empErr = ""; S.drafts["emp-new"] = {hrAdmin:isAdmin(), jobLevel:"Supervisor", position:"HR Manager", status:"Active", ctype:"PKWTT", joinDate:today()}; S.modal = {kind:"emp"}; renderModal(); return;
     case "invite": await inviteEmp(id); render(); return;
     case "invite-all": await inviteMany(activeE().filter(x => canInvite(x) && !x.invitedAt).map(x => x.id)); return;
     case "kiosk-new": if(!isHR()) return; S.ui.kCode = null; S.ui.kErr = ""; S.modal = {kind:"kiosk"}; renderModal(); return;
