@@ -383,7 +383,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.23.0", SCHEMA = 2;
+const APP_VERSION = "4.23.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -774,7 +774,7 @@ function sample(){
     const grant = (ctype, date, reason) => Object.entries(lt).filter(([k,t]) => ok(t) && Number(ctype === "Probation" ? t.probation : t.renewal) > 0)
       .map(([k,t]) => ({id:"g-"+e.id+"-"+k+"-"+date, date, type:k, delta:Number(ctype === "Probation" ? t.probation : t.renewal), reason, by:"e02"}));
     const recent = (e.contracts||[]).filter(c => c.start >= "2026-01-01");
-    e.quotaLog = recent.length ? recent.flatMap(c => grant(c.type, c.start, `${c.type} contract ${c.no} — added on ${c === e.contracts[0] ? "new contract" : "renewal"}`))
+    e.quotaLog = recent.length ? recent.flatMap(c => grant(c.type, c.start, `${c.type} contract — added on ${c === e.contracts[0] ? "new contract" : "renewal"}`))
       : grant(e.contract.type, "2026-01-01", "Opening balance 2026");
   });
   const ORGS = {e01:["Bali","ONEderland Consulting"],e02:["Bali","ONEderland Consulting"],e03:["Jakarta","ONEderland Consulting"],e04:["Bali","Strategy and Growth"],e05:["Jakarta","Strategy and Growth"],
@@ -1555,10 +1555,10 @@ function pContract(e){
   const rems = S.D.reminders.filter(r => r.empId === e.id && !r.done).concat(autoReminders().filter(r => r.empId === e.id));
   return `<div class="grid split"><section class="card"><div class="card-h"><h2>Current contract</h2><span class="pill p-${cs.k}">${esc(cs.t)}</span>
       ${isHR() && e.contract ? `<button class="btn sm" type="button" data-act="contract-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : ""}${isHR() ? `<button class="btn sm" type="button" data-act="contract-new" data-id="${e.id}">${ic("plus")}New / renew</button>` : ""}</div>
-    <div class="card-b kv"><div><span>Type</span>${esc(c.type||"—")}</div><div><span>Contract no.</span>${esc(c.no||"—")}</div><div><span>Start</span>${fmt(c.start)}</div><div><span>End</span>${c.end?fmt(c.end):"Permanent (PKWTT)"}</div>
+    <div class="card-b kv"><div><span>Type</span>${esc(c.type||"—")}</div><div><span>Start</span>${fmt(c.start)}</div><div><span>End</span>${c.end?fmt(c.end):"Permanent (PKWTT)"}</div>
       ${c.end ? `<div><span>Remaining</span>${cs.d >= 0 ? `${cs.d} days` : "Expired"}</div>` : ""}</div>
     <div class="card-h" style="border-top:1px solid var(--line)"><h2>Contract history</h2></div>
-    <div class="tw"><table class="t rt"><thead><tr><th>Type</th><th>No.</th><th>Start</th><th>End</th></tr></thead><tbody>${hist.map(h => `<tr><td data-l="Type"><b style="font-weight:600">${esc(h.type)}</b></td><td data-l="No.">${esc(h.no||"—")}</td><td data-l="Start">${fmt(h.start)}</td><td data-l="End">${h.end?fmt(h.end):"—"}</td></tr>`).join("")}</tbody></table></div></section>
+    <div class="tw"><table class="t rt"><thead><tr><th>Type</th><th>Start</th><th>End</th></tr></thead><tbody>${hist.map(h => `<tr><td data-l="Type"><b style="font-weight:600">${esc(h.type)}</b></td><td data-l="Start">${fmt(h.start)}</td><td data-l="End">${h.end?fmt(h.end):"—"}</td></tr>`).join("")}</tbody></table></div></section>
   <section class="card"><div class="card-h"><h2>Reminders</h2>${isHR()?`<button class="btn sm" type="button" data-act="rem-new" data-emp="${e.id}">${ic("plus")}Add</button>`:""}</div>${reminderList(rems)}</section></div>`;
 }
 function pHistory(e){
@@ -3311,7 +3311,7 @@ const TPL = [
   ["gender","Gender",0,"F or M"],["birthDate","Date of Birth",0,"DD/MM/YYYY"],["position","Position",1,"Job title, e.g. Front Office Staff"],
   ["division","Division",1,"From the Divisions list"],["office","Office",1,"From the Offices list"],["jobLevel","Job Level",1,"From the Job Levels list"],
   ["supervisorNo","Supervisor Employee ID",0,"Employee ID of the direct supervisor"],["hrAdmin","HRD Admin",0,"Yes or No"],["joinDate","Join Date",1,"DD/MM/YYYY"],
-  ["status","Status",0,"Probation, Active or Resigned"],["ctype","Contract Type",0,"Probation, PKWT or PKWTT"],["cno","Contract No.",0,""],
+  ["status","Status",0,"Probation, Active or Resigned"],["ctype","Contract Type",0,"Probation, PKWT or PKWTT"],
   ["cstart","Contract Start",0,"DD/MM/YYYY (default: join date)"],["cend","Contract End",0,"DD/MM/YYYY (empty for PKWTT)"],
   ["q:annual","Annual Leave Balance",0,"Days available now (optional)"],["q:sick","Sick Leave Balance",0,"Days available now (optional)"],
   ["attName","Attendance Machine Name",0,"Name exactly as it appears on the fingerprint machine, e.g. Siti. If it differs per machine, separate with commas."],
@@ -3322,7 +3322,7 @@ const canon = (list, v) => list.find(x => x.toLowerCase() === String(v).trim().t
 const dmyStr = s => s ? `${s.slice(8,10)}/${s.slice(5,7)}/${s.slice(0,4)}` : "";
 function tplRow(e){
   return [e.empNo, e.name, e.email||"", e.phone||"", e.gender||"", dmyStr(e.birthDate), e.position, divOf(e), e.office||"", jobOf(e),
-    e.supervisorId ? emp(e.supervisorId)?.empNo || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), e.status, e.contract?.type || "", e.contract?.no || "",
+    e.supervisorId ? emp(e.supervisorId)?.empNo || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), e.status, e.contract?.type || "",
     dmyStr(e.contract?.start), dmyStr(e.contract?.end), LT().annual?.track ? balance(e.id,"annual").avail : "", LT().sick?.track ? balance(e.id,"sick").avail : "", e.attName || "", coCode(e)];
 }
 async function downloadEmpTemplate(withData){
@@ -3330,8 +3330,8 @@ async function downloadEmpTemplate(withData){
   const head = TPL.map(c => c[1] + (c[2] ? " *" : ""));
   const sup = activeE().find(e => ["gm","supervisor"].includes(e.role));
   const rows = withData ? E().map(tplRow) : [
-    ["ONE-0101","Example Person One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Probation","Probation","PRB/ONE/2026/101","03/11/2026","01/02/2027","","","Person One"],
-    ["ONE-0102","Example Person Two","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.empNo||"","No","01/06/2024","Active","PKWT","PKWT/ONE/2026/102","01/06/2026","31/05/2027","10","12","P. Two"]];
+    ["ONE-0101","Example Person One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Probation","Probation","03/11/2026","01/02/2027","","","Person One"],
+    ["ONE-0102","Example Person Two","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.empNo||"","No","01/06/2024","Active","PKWT","01/06/2026","31/05/2027","10","12","P. Two"]];
   const ws = X.utils.aoa_to_sheet([head].concat(rows));
   ws["!cols"] = TPL.map(c => ({wch: Math.max(14, c[1].length + 4)}));
   ws["!freeze"] = {xSplit:2, ySplit:1};
@@ -3809,7 +3809,7 @@ function mEmp(){
     ${dv(k,"status",base.status) === "Resigned" ? `${f("exitDate","Last working day","date")}<label class="f"><span>Exit reason</span><input type="text" name="exitReason" value="${esc(dv(k,"exitReason",base.exitReason||""))}" placeholder="e.g. Resigned, contract ended"></label>` : ""}</div>
     ${isNew ? `<div><h3 style="margin-bottom:10px">First contract</h3><div class="fields">
       <label class="f"><span>Contract type</span><select name="ctype">${["Probation","PKWT","PKWTT"].map(t => `<option ${ctype===t?"selected":""}>${t}</option>`).join("")}</select></label>
-      <label class="f"><span>Contract no.</span><input type="text" name="cno" value="${esc(dv(k,"cno",""))}" placeholder="e.g. PRB/ONE/2026/032"></label>
+      
       <label class="f"><span>Start</span><input type="date" name="cstart" value="${esc(cstart)}"></label>
       ${ctype !== "PKWTT" ? `<label class="f"><span>End</span><input type="date" name="cend" value="${esc(dv(k,"cend", cstart ? addDays(cstart, ctype==="Probation"?90:365) : ""))}"></label>` : ""}</div></div>
       ${grantFields({gender:dv(k,"gender",base.gender)}, k, ctype)}` : ""}
@@ -4068,7 +4068,7 @@ async function saveEmp(){
   if(!e0){
     const ctype = dv(k,"ctype","Probation"), cstart = dv(k,"cstart", e.joinDate), cend = ctype === "PKWTT" ? null : dv(k,"cend", addDays(cstart, ctype==="Probation"?90:365));
     const c = {type:ctype, no:(dv(k,"cno","")||"").trim(), start:cstart, end:cend}; e.contract = c; e.contracts = [c];
-    e.quotaLog = grantEntries(readGrants(e, k, ctype), `${ctype} contract${c.no?" "+c.no:""} — initial quota`, cstart);
+    e.quotaLog = grantEntries(readGrants(e, k, ctype), `${ctype} contract — initial quota`, cstart);
     e.notes = [{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`${fromCand ? `Hired through recruitment (${fromCand.source}).` : "Employee record created."} ${ctype} contract ${c.start ? "from "+fmt(c.start) : ""}${c.end ? " to "+fmt(c.end) : ""}.`}];
   }
   S.ui.empErr = ""; S.modal = null; delete S.drafts[k];
@@ -4090,7 +4090,7 @@ function mContractEdit(){
   return `<form data-draft="${k}" data-submit="ctedit" novalidate><div class="md-h"><span class="tile c2">${ic("edit")}</span><h2>Edit contract · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b"><div class="note">${ic("info")}<div>Use this to fix a mistake in the current ${esc(c.type || "")} contract. Nothing is added to the contract history or the leave quota. For an extension or a new contract use <b>New / renew</b>.</div></div>
     <div class="fields"><label class="f"><span>Contract type</span><input type="text" value="${esc(c.type || "")}" disabled></label>
-    <label class="f"><span>Contract no.</span><input type="text" name="no" value="${esc(dv(k,"no",c.no||""))}"></label>
+    
     <label class="f"><span>Start</span><input type="date" name="start" value="${esc(dv(k,"start",c.start||""))}"></label>
     ${c.end ? `<label class="f"><span>End</span><input type="date" name="end" value="${esc(dv(k,"end",c.end))}"></label>` : ""}</div></div>
   <div class="md-f"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save changes</button></div></form>`;
@@ -4121,7 +4121,7 @@ function mContract(){
   const e = emp(S.modal.id), k = "ct-"+e.id, type = dv(k,"type","PKWT"), start = dv(k,"start", e.contract?.end ? addDays(e.contract.end,1) : today());
   return `<form data-draft="${k}" data-submit="contract" novalidate><div class="md-h"><span class="tile c2">${ic("doc")}</span><h2>New contract · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b"><div class="fields"><label class="f"><span>Contract type</span><select name="type">${["Probation","PKWT","PKWTT"].map(t => `<option ${type===t?"selected":""}>${t}</option>`).join("")}</select></label>
-    <label class="f"><span>Contract no.</span><input type="text" name="no" value="${esc(dv(k,"no",""))}"></label>
+    
     <label class="f"><span>Start</span><input type="date" name="start" value="${esc(start)}"></label>
     ${type !== "PKWTT" ? `<label class="f"><span>End</span><input type="date" name="end" value="${esc(dv(k,"end", addDays(start, type==="Probation"?90:365)))}"></label>` : ""}</div>
     <label class="chk"><input type="checkbox" name="status" ${dv(k,"status",true)?"checked":""}><span>Set employee status to ${type === "Probation" ? "Probation" : "Active"}</span></label>
@@ -4141,12 +4141,12 @@ async function saveContract(){
   const c = {type, no:(dv(k,"no","")||"").trim(), start, end: type === "PKWTT" ? null : dv(k,"end", addDays(start, type==="Probation"?90:365))};
   if(c.end && c.end < c.start){ toast("End date must be after the start date."); return; }
   e.contract = c; e.contracts = (e.contracts||[]).concat([c]); if(dv(k,"status",true)) e.status = type === "Probation" ? "Probation" : "Active";
-  const g = grantEntries(readGrants(e, k, type), `${type} contract${c.no?" "+c.no:""} — added on ${e.contracts.length > 1 ? "renewal" : "new contract"}`, c.start <= today() ? today() : c.start);
+  const g = grantEntries(readGrants(e, k, type), `${type} contract — added on ${e.contracts.length > 1 ? "renewal" : "new contract"}`, c.start <= today() ? today() : c.start);
   e.quotaLog = (e.quotaLog||[]).concat(g);
-  e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`New ${type} contract${c.no?" "+c.no:""}: ${fmt(c.start)}${c.end?" – "+fmt(c.end):" (permanent)"}.${g.length ? " Leave quota added: " + g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ") + "." : ""}`}]);
+  e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`New ${type} contract: ${fmt(c.start)}${c.end?" – "+fmt(c.end):" (permanent)"}.${g.length ? " Leave quota added: " + g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ") + "." : ""}`}]);
   S.modal = null; delete S.drafts[k];
   await run(async () => { await store.put("employees", e); audit("contract_added", `${e.empNo} ${e.name}`, `${type} ${c.start}..${c.end || "permanent"}${g.length ? " · quota +" + g.map(x => x.type + " " + x.delta).join(", ") : ""}`); await notify(e.id, "Your contract was updated", `${type}${c.end ? " until "+fmt(c.end) : " (permanent)"}${g.length ? " · leave quota added" : ""}`, "profile", e.id, "contract",
-    {heading:"Your contract was updated", intro:`HR recorded a ${e.contracts.length > 1 ? "contract renewal" : "new contract"} on your profile.`, rows:[["Type", type], ["Contract no.", c.no || "—"], ["Start", fmt(c.start)], ["End", c.end ? fmt(c.end) : "Permanent"]].concat(g.length ? [["Leave quota added", g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ")]] : []), cta:{label:"View my contract", go:"profile", ref:e.id}}); }, g.length ? "Contract saved and leave quota added." : "Contract saved.");
+    {heading:"Your contract was updated", intro:`HR recorded a ${e.contracts.length > 1 ? "contract renewal" : "new contract"} on your profile.`, rows:[["Type", type], ["Start", fmt(c.start)], ["End", c.end ? fmt(c.end) : "Permanent"]].concat(g.length ? [["Leave quota added", g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ")]] : []), cta:{label:"View my contract", go:"profile", ref:e.id}}); }, g.length ? "Contract saved and leave quota added." : "Contract saved.");
 }
 
 /* ---------- reminders ---------- */
