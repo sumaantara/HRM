@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
     const data: SlipData = {
       company: String(co.company || coCfg?.name || ps.company || "Company"), no: String(it.no || "").slice(0, 60) || `${period}/${e.empNo}`, payDate, period, place: str(ps.place || "", 40),
       name: String(e.name || ""), empNo: String(e.empNo || ""), position: String(e.position || ""), division: str(it.division || e.division || "", 60), divisions,
-      dept: str(e.dept || "", 60), office: str(e.office || "", 60), status: str(it.status || ((p as Record<string, unknown>).contract as Record<string, string> | undefined)?.type || e.status || "", 40),
+      dept: str(e.dept || "", 60), office: str(e.office || "", 60), status: str(it.status || ((p as Record<string, unknown>).contract as Record<string, string> | undefined)?.type || "", 40),   // contract type only
       address: String(p.address || ""), phone: String(p.phone || ""), joinDate: String(e.joinDate || ""),
       attendance: (Array.isArray(it.attendance) ? it.attendance : []).slice(0, 8).map((x) => [str((x as unknown[])?.[0], 22), str((x as unknown[])?.[1], 12)] as [string, string]).filter(([k]) => k),
       bank: it.bank && typeof it.bank === "object" ? { name: str((it.bank as Record<string, unknown>).name, 40), account: str((it.bank as Record<string, unknown>).account, 40), holder: str((it.bank as Record<string, unknown>).holder, 60) } : undefined,
