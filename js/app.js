@@ -99,7 +99,7 @@ const DEFAULT_CONFIG = {
 /* ================= state ================= */
 const S = {
   mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],positions:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
-  R:{employees:[],private:[],personal:[],personalfiles:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
+  R:{employees:[],private:[],personal:[],personalfiles:[],bpjs:[],bank:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
   pv:{}, P:{}, prof:{}, profAsk:new Set(), errors:[], mySubs:[], uid:null, who:null, user:null, canEdit:false, canWrite:null, isOwner:false, realEmpId:null, preview:null, loadedAll:false, offline:false,
   config:clone(DEFAULT_CONFIG), me:null, view:"dashboard", prm:{}, pop:null, modal:null, drafts:{}, ui:{}, loaded:{}, q:""
 };
@@ -411,11 +411,11 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.28.7", SCHEMA = 2;
+const APP_VERSION = "4.29.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
-const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal"];
+const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
-const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles"];
+const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank"];
 const DB_RULES = [
   {path:"", read:"interact", write:"admin"},
   {path:"requests", read:"interact", write:"interact"},
@@ -900,13 +900,13 @@ function sample(){
 function navItems(){
   const n = S.me ? pendingFor(S.me).length : 0, openTasks = S.D.tasks.filter(t => t.status === "open" && t.supervisorId === S.me).length + apMine().length;
   const g = [["Overview", [["dashboard","Dashboard","grid"],["announcements","Announcements","mega",annUnread().length]]]];
-  if(isMgmt()) g.push(["People", [["directory","Employees","users"],["recruitment","Recruitment","brief"],["attendance","Attendance","fp"]].concat(shiftOffices().length ? [["roster","Shift Roster","cal"]] : []).concat([["reviews","Performance","star",openTasks],["reminders","Contracts & Reminders","clock"]])]);
+  if(isMgmt()) g.push(["People", [["directory","Employees","users"],["recruitment","Recruitment","brief"],["attendance","Attendance","fp"]].concat(shiftOffices().length ? [["roster","Shift Roster","cal"]] : []).concat(isHR() ? [["bpjs","Iuran BPJS","shield"]] : []).concat([["reviews","Performance","star",openTasks],["reminders","Contracts & Reminders","clock"]])]);
   else if(isLead()) g.push(["My Team", [["directory","My Team","users"],["reviews","Performance Reviews","star",openTasks]]]);
   const time = []; if(isLead()) time.push(["approvals","Approvals","check",n]);
   time.push(["calendar","Team Calendar","cal"],["apply","Apply Request","plus"],["myrequests","My Requests","file"]);
   g.push(["Time Off & WFH", time]);
   if(myIv().length) g.push(["Recruitment", [["interviews","Interviews","brief",myIvPending().length]]]);
-  if(isPayroll()) g.push(["Finance", [["payroll","Payroll","doc"]]]);
+  if(isPayroll()) g.push(["Finance", [["payroll","Payroll","doc"]].concat(isHR() ? [] : [["bpjs","Iuran BPJS","shield"]], [["bank","Rekening Karyawan","file"]])]);
   if(!isMgmt() && isLead() && teamAll(S.me).some(usesShift)) g.find(x => x[0] === "My Team")?.[1].push(["roster","Shift Roster","cal"]);
   g.push(["Me", [["profile","My Profile","user"]].concat(!isMgmt() && usesShift(me()) && !(isLead() && teamAll(S.me).some(usesShift)) ? [["roster","My Schedule","cal"]] : []).concat([["payslips","My Payslips","file"]])]);
   const adm = []; if(isMgmt()) adm.push(["settings","Settings","cog"]); if(realAdmin()) adm.push(["system","System","shield"]); if(adm.length) g.push(["Administration", adm]);
@@ -1667,6 +1667,7 @@ function pOverview(e){
     <div><span>Email</span>${esc(e.email||"—")}</div><div><span>Phone</span>${esc(e.phone||"—")}</div>
     ${priv?`<div><span>Gender</span>${e.gender==="F"?"Female":e.gender==="M"?"Male":"—"}</div><div><span>Date of birth</span>${fmt(e.birthDate)}</div>`:""}
     ${e.status==="Resigned"?`<div><span>Last working day</span>${fmt(e.exitDate)}</div>${priv?`<div><span>Exit reason</span>${esc(e.exitReason||"—")}</div>`:""}`:""}</div></section></div>
+  ${bpjsCard(e)}
   ${reports(e.id).length ? `<section class="card"><div class="card-h"><h2>Team</h2></div><div class="list">${reports(e.id).map(x => `<button class="li res" type="button" data-act="open-emp" data-id="${x.id}" style="border-top:1px solid var(--line)">${who(x.id, x.position)}</button>`).join("")}</div></section>` : ""}`;
 }
 function pContract(e){
@@ -3391,6 +3392,202 @@ function vMyPayslips(){ const e = me(); if(!e) return `<div class="card empty">C
   return `<div class="page-h"><div><h1>My Payslips</h1><p>Your monthly payslips, issued by Finance. Download any month, any time.</p></div></div>` + pPayslips(e); }
 
 /* payroll page */
+/* ---------- Iuran BPJS (HRD) & Rekening Karyawan (Finance) — 0014_bpjs_bank.sql ----------
+   bpjs/<empId> = {tk:{no, since, jhtS, jhtC, jkk, jkm, jpS, jpC}, kes:{no, since, cls, staff, co}} — read HR + payroll, write HR.
+   The employee record carries only the status: employee.bpjs = {tk:true|false, kes:true|false} (shown to the employee).
+   bank/<empId> = {bank, account, holder} — read HR, payroll and the employee; write Finance (payroll flag / Admin). */
+const seeBpjs = () => isHR() || isPayroll();
+const isFinance = () => { const m = realMe(); return S.mode !== "db" ? isHR() : !!(S.isOwner || m?.admin || m?.payroll); };
+const bpjsOf = id => (S.R.bpjs || []).find(x => x.id === id) || null;
+const bankOf = id => (S.R.bank || []).find(x => x.id === id) || null;
+const seeBank = id => isHR() || isPayroll() || id === S.me;
+const BPJS_TK = [["jhtS","JHT — staff (2%)"],["jhtC","JHT — company (3.7%)"],["jkk","JKK — company"],["jkm","JKM — company (0.3%)"],["jpS","JP — staff (1%)"],["jpC","JP — company (2%)"]];
+const BPJS_KES = [["staff","Staff (1%)"],["co","Company (4%)"]];
+const n0 = v => Number(v) || 0;
+function bpjsAmounts(id){
+  const b = bpjsOf(id); if(!b) return null; const t = b.tk || {}, k = b.kes || {};
+  return {tkstaff:n0(t.jhtS) + n0(t.jpS), tkco:n0(t.jhtC) + n0(t.jkk) + n0(t.jkm) + n0(t.jpC), kesstaff:n0(k.staff), kesco:n0(k.co)};
+}
+const bpjsActive = (b, prog) => { const x = b?.[prog] || {}; return !!(x.no || Object.entries(x).some(([k, v]) => !["no","since","cls"].includes(k) && n0(v) > 0)); };
+/* which BPJS amount a salary item stands for: ["tk"|"kes", "staff"|"co"|"all"] */
+function payBpjsKey(name){
+  const s = String(name || "").toLowerCase(); if(!/bpjs/.test(s)) return null;
+  const prog = /(tk|ketenagakerjaan|naker|jamsostek)/.test(s) ? "tk" : /(kes|kesehatan)/.test(s) ? "kes" : null; if(!prog) return null;
+  const part = /(all|total)/.test(s) ? "all" : /(company|perusahaan|employer)/.test(s) ? "co" : /(staff|karyawan|employee|pekerja)/.test(s) ? "staff" : null;
+  return part ? [prog, part] : null;
+}
+const rpx = v => v ? rp(v) : `<span class="muted">—</span>`;
+const bChip = (on, label) => `<span class="pill ${on ? "p-approved" : "p-cancelled"}">${on ? "Aktif" : "Belum terdaftar"}</span>${label ? ` <span class="small muted">${label}</span>` : ""}`;
+function bpjsCard(e){
+  if(e.system || !(seeBpjs() || seeBank(e.id))) return "";
+  const b = bpjsOf(e.id), v = bpjsAmounts(e.id), st = e.bpjs || {}, bd = seeBank(e.id) ? bankOf(e.id) : null;
+  const prog = (key, title) => { const on = seeBpjs() ? bpjsActive(b, key) : !!st[key], x = b?.[key] || {};
+    return `<div><span>${title}</span>${bChip(on)}${seeBpjs() && on ? `<div class="small muted" style="margin-top:4px">${x.no ? `No. ${esc(x.no)}` : "No number yet"}${x.since ? ` · since ${fmt(x.since)}` : ""}${key === "kes" && x.cls ? ` · Kelas ${esc(x.cls)}` : ""}<br>Staff ${rp(v?.[key + "staff"])} · Company ${rp(v?.[key + "co"])} / month</div>` : ""}</div>`; };
+  return `<section class="card"><div class="card-h"><span class="tile c2">${ic("shield")}</span><h2>BPJS & bank account</h2>
+      ${isHR() ? `<button class="btn sm" type="button" data-act="bpjs-edit" data-id="${e.id}">${ic("edit")}Edit BPJS</button>` : ""}${isFinance() ? `<button class="btn sm" type="button" data-act="bank-edit" data-id="${e.id}">${ic("edit")}Edit bank</button>` : ""}</div>
+    <div class="card-b kv">${prog("tk", "BPJS Ketenagakerjaan")}${prog("kes", "BPJS Kesehatan")}
+      ${seeBank(e.id) ? `<div><span>Bank account</span>${bd?.account ? `${esc(bd.bank || "")} · <b>${esc(bd.account)}</b><br><span class="small muted">a.n. ${esc(bd.holder || e.name)}</span>` : `<span class="muted">Not recorded${isFinance() ? "" : " — Finance adds it"}</span>`}</div>` : ""}</div></section>`;
+}
+/* list pages */
+function bpjsRows(){
+  const q = (S.ui.bpQ || "").toLowerCase(), co = S.ui.bpCo || "", f = S.ui.bpF || "";
+  return activeE().filter(e => !e.system && coOk(e, co) && (!q || (e.name + " " + e.empNo).toLowerCase().includes(q))
+    && (!f || (f === "missing" ? !(bpjsActive(bpjsOf(e.id), "tk") && bpjsActive(bpjsOf(e.id), "kes")) : true))).sort((a,b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name));
+}
+function vBpjs(){
+  const list = bpjsRows(), all = activeE().filter(e => !e.system), tkOn = all.filter(e => bpjsActive(bpjsOf(e.id), "tk")).length, kesOn = all.filter(e => bpjsActive(bpjsOf(e.id), "kes")).length;
+  const sum = k => all.reduce((s, e) => s + (bpjsAmounts(e.id)?.[k] || 0), 0), edit = isHR();
+  return `<div class="page-h"><div><h1>Iuran BPJS</h1><p class="muted">BPJS Ketenagakerjaan and Kesehatan per employee. ${edit ? "Upload the template to fill or update many at once, or edit one by one." : "Managed by HRD — read-only for Finance."} The salary template takes the amounts from here.</p></div>
+      <div class="row">${edit ? `<button class="btn" type="button" data-act="bpjs-tpl">${ic("download")}Download template</button><label class="btn pri">${ic("upload")}Upload<input type="file" id="bpjs-file" accept=".xlsx,.xls" hidden></label>` : `<button class="btn" type="button" data-act="bpjs-tpl">${ic("download")}Download</button>`}</div></div>
+    ${S.ui.bpUp ? bpjsUpCard() : ""}
+    <div class="grid kpis k4">${kpi("BPJS Ketenagakerjaan", `${tkOn}/${all.length}`, "active", tkOn < all.length ? "warn" : "")}${kpi("BPJS Kesehatan", `${kesOn}/${all.length}`, "active", kesOn < all.length ? "warn" : "")}${kpi("Staff part / month", rpk(sum("tkstaff") + sum("kesstaff")), "deducted from salaries")}${kpi("Company part / month", rpk(sum("tkco") + sum("kesco")), "paid by the company")}</div>
+    <section class="card"><div class="card-b row" style="gap:10px;flex-wrap:wrap"><input type="search" id="bp-q" placeholder="Search name or ID" value="${esc(S.ui.bpQ || "")}" style="max-width:240px">${coSel("bp-co", S.ui.bpCo || "")}
+      <select id="bp-f" style="width:auto"><option value="">Everyone</option><option value="missing" ${S.ui.bpF === "missing" ? "selected" : ""}>Not fully registered</option></select></div>
+      <div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>BPJS Ketenagakerjaan</th><th class="r">TK staff</th><th class="r">TK company</th><th>BPJS Kesehatan</th><th class="r">Kes staff</th><th class="r">Kes company</th><th></th></tr></thead><tbody>
+      ${list.map(e => { const b = bpjsOf(e.id), v = bpjsAmounts(e.id) || {};
+        return `<tr><td data-l="Employee">${who(e.id, `${e.empNo} · ${coCode(e) || ""}`)}</td><td data-l="BPJS TK">${bChip(bpjsActive(b, "tk"))}${b?.tk?.no ? `<div class="small muted">${esc(b.tk.no)}</div>` : ""}</td><td class="r num nw" data-l="TK staff">${rpx(v.tkstaff)}</td><td class="r num nw" data-l="TK company">${rpx(v.tkco)}</td>
+          <td data-l="BPJS Kes">${bChip(bpjsActive(b, "kes"))}${b?.kes?.no ? `<div class="small muted">${esc(b.kes.no)}${b.kes.cls ? ` · Kelas ${esc(b.kes.cls)}` : ""}</div>` : ""}</td><td class="r num nw" data-l="Kes staff">${rpx(v.kesstaff)}</td><td class="r num nw" data-l="Kes company">${rpx(v.kesco)}</td>
+          <td class="r">${edit ? `<button class="btn sm" type="button" data-act="bpjs-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : `<button class="btn sm link" type="button" data-act="open-emp" data-id="${e.id}">Profile</button>`}</td></tr>`; }).join("") || `<tr><td colspan="8"><div class="empty">Nobody matches.</div></td></tr>`}</tbody></table></div></section>`;
+}
+function mBpjs(){
+  const id = S.modal.id, e = emp(id), b = bpjsOf(id) || {}, k = "bpjs-" + id;
+  const f = (n, l, v, t = "number") => `<label class="f"><span>${l}</span><input type="${t}" name="${n}" ${t === "number" ? 'min="0" step="1" inputmode="numeric"' : ""} value="${esc(dv(k, n, v ?? ""))}"></label>`;
+  return `<form data-draft="${k}" data-submit="bpjs" data-id="${id}" novalidate><div class="md-h"><span class="tile c2">${ic("shield")}</span><h2>BPJS · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b stack"><p class="small muted" style="margin:0">Monthly amounts in rupiah. They stay the same every month until you change them — the salary template takes them from here. Leave a program empty if the employee isn't registered yet.</p>
+    <div><h3 class="sub">BPJS Ketenagakerjaan</h3><div class="fields">${f("tk.no", "Participant no. (KPJ)", b.tk?.no, "text")}${f("tk.since", "Active since", b.tk?.since, "date")}${BPJS_TK.map(([n, l]) => f("tk." + n, l, b.tk?.[n])).join("")}</div></div>
+    <div><h3 class="sub">BPJS Kesehatan</h3><div class="fields">${f("kes.no", "Card no. (No. JKN)", b.kes?.no, "text")}${f("kes.since", "Active since", b.kes?.since, "date")}
+      <label class="f"><span>Class (kelas rawat)</span><select name="kes.cls"><option value="">—</option>${["1","2","3"].map(c => `<option ${dv(k, "kes.cls", b.kes?.cls || "") === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>${BPJS_KES.map(([n, l]) => f("kes." + n, l, b.kes?.[n])).join("")}</div></div>
+    ${S.ui.bpErr ? `<ul class="errs"><li>${esc(S.ui.bpErr)}</li></ul>` : ""}</div>
+  <div class="md-f"><span style="flex:1"></span><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save</button></div></form>`;
+}
+const bpjsClean = (tk, kes) => ({tk:Object.fromEntries(Object.entries(tk).filter(([, v]) => v !== "" && v != null)), kes:Object.fromEntries(Object.entries(kes).filter(([, v]) => v !== "" && v != null))});
+async function bpjsWrite(list, label){
+  /* list: [{id, tk, kes}] → bpjs docs + the status flag on the employee record */
+  const now = new Date().toISOString();
+  await run(async () => { for(const x of list){ const e = emp(x.id); if(!e) continue;
+      const doc = Object.assign({id:x.id, empId:x.id}, bpjsClean(x.tk, x.kes), {updatedAt:now, updatedBy:S.me}); await store.put("bpjs", doc);
+      const st = {tk:bpjsActive(doc, "tk"), kes:bpjsActive(doc, "kes")}; if(e.bpjs?.tk !== st.tk || e.bpjs?.kes !== st.kes){ const e2 = clone(e); e2.bpjs = st; await store.put("employees", e2); } }
+    audit("bpjs_saved", label, `${list.length} employee(s)`); }, list.length === 1 ? "BPJS saved." : `BPJS saved for ${list.length} employees.`);
+}
+async function saveBpjs(id){
+  if(!isHR()) return; const k = "bpjs-" + id, b = bpjsOf(id) || {}, g = (n, d) => String(dv(k, n, d ?? "") ?? "").trim();
+  const num = (n, d) => { const v = g(n, d); if(v === "") return ""; const x = Number(v.replace(/[^\d.]/g, "")); return isNaN(x) || x < 0 ? NaN : Math.round(x); };
+  const tk = {no:g("tk.no", b.tk?.no), since:g("tk.since", b.tk?.since)}, kes = {no:g("kes.no", b.kes?.no), since:g("kes.since", b.kes?.since), cls:g("kes.cls", b.kes?.cls)};
+  for(const [n] of BPJS_TK) tk[n] = num("tk." + n, b.tk?.[n]); for(const [n] of BPJS_KES) kes[n] = num("kes." + n, b.kes?.[n]);
+  if([...Object.values(tk), ...Object.values(kes)].some(v => typeof v === "number" && isNaN(v))){ S.ui.bpErr = "Amounts are whole rupiah, e.g. 120000."; renderModal(); return; }
+  S.ui.bpErr = ""; S.modal = null; delete S.drafts[k]; renderModal();
+  await bpjsWrite([{id, tk, kes}], nm(id));
+}
+/* Excel template (with the current data) and upload */
+const BPJS_COLS = [["empNo","Employee ID"],["name","Name (info)"],["co","PT (info)"],["tk.no","BPJS TK No. (KPJ)"],["tk.since","BPJS TK Active Since"]].concat(BPJS_TK.map(([n, l]) => ["tk." + n, "TK " + l.replace(/ \(.*\)$/, "")]),
+  [["kes.no","BPJS Kes No. (JKN)"],["kes.since","BPJS Kes Active Since"],["kes.cls","BPJS Kes Class"]], BPJS_KES.map(([n, l]) => ["kes." + n, "Kes " + l.replace(/ \(.*\)$/, "")]));
+async function bpjsTemplate(){
+  try { const X = await loadXLSX(), wb = X.utils.book_new(), d = x => { const m = String(x || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
+    const rows = activeE().filter(e => !e.system).sort((a,b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name)).map(e => { const b = bpjsOf(e.id) || {};
+      return BPJS_COLS.map(([k]) => k === "empNo" ? e.empNo : k === "name" ? e.name : k === "co" ? coCode(e) : (() => { const [p, f] = k.split("."), v = b[p]?.[f]; return f === "since" ? d(v) : v ?? ""; })()); });
+    const ws = X.utils.aoa_to_sheet([BPJS_COLS.map(c => c[1])].concat(rows)); ws["!cols"] = BPJS_COLS.map(c => ({wch:Math.max(12, c[1].length + 2)}));
+    rows.forEach((r, i) => ["tk.no","kes.no"].forEach(k => { const j = BPJS_COLS.findIndex(c => c[0] === k); if(r[j]) ws[X.utils.encode_cell({r:i + 1, c:j})] = {t:"s", v:String(r[j])}; }));
+    X.utils.book_append_sheet(wb, ws, "BPJS");
+    X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([["Iuran BPJS — how to fill"],[""],["• One row per employee; Employee ID must match the HRM. Name and PT are for reference."],["• Amounts are monthly, in whole rupiah without dots (e.g. 120000)."],
+      ["• Only filled cells are changed; an empty cell keeps what is in the HRM. To clear a value, edit the employee in Iuran BPJS."],["• Dates as DD/MM/YYYY. Format the No. columns as Text so Excel keeps every digit."],
+      ["• JHT staff 2% / company 3.7%, JKK company (0.24–1.74% by risk), JKM company 0.3%, JP staff 1% / company 2%; Kesehatan staff 1% / company 4% — of the wage base, with the legal caps."]]), "How to use");
+    await download(`ONEderland_BPJS_${today()}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"})); }
+  catch(e){ toast("The template couldn't be created."); }
+}
+async function bpjsRead(file){
+  S.ui.bpUp = {loading:true, file:file.name}; render();
+  try { const X = await loadXLSX(), wb = X.read(await file.arrayBuffer(), {type:"array"}), rows = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames.find(n => /bpjs/i.test(n)) || wb.SheetNames[0]], {header:1, raw:false, defval:""});
+    const hk = x => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, ""), head = (rows[0] || []).map(hk), col = l => head.indexOf(hk(l));
+    const out = [], problems = [];
+    for(const r of rows.slice(1)){ const no = String(r[col("Employee ID")] || "").trim(); if(!no) continue; const e = empByNo(no); if(!e){ problems.push(`No employee with ID “${no}”.`); continue; }
+      const b = bpjsOf(e.id) || {}, tk = Object.assign({}, b.tk || {}), kes = Object.assign({}, b.kes || {}); let n = 0, bad = [];
+      for(const [k, l] of BPJS_COLS.slice(3)){ const j = col(l); if(j < 0) continue; const raw = String(r[j] ?? "").trim(); if(raw === "") continue; const [p, f] = k.split("."), T = p === "tk" ? tk : kes;
+        if(f === "no" || f === "cls") T[f] = raw.replace(/\s/g, "");
+        else if(f === "since"){ const d = parseDateVal(raw, true); if(!d){ bad.push(l); continue; } T[f] = d; }
+        else { const c = raw.replace(/rp\.?/i, "").replace(/\s/g, ""); const x = /^\d+([.,]\d{3})*([.,]\d{1,2})?$/.test(c) ? Number(c.replace(/[.,](?=\d{3}(\D|$))/g, "").replace(",", ".")) : NaN; if(isNaN(x) || x < 0){ bad.push(l); continue; } T[f] = Math.round(x); }
+        n++; }
+      if(bad.length) problems.push(`${e.name}: ${bad.join(", ")} ignored (not a valid value).`);
+      if(n) out.push({id:e.id, tk, kes}); }
+    S.ui.bpUp = {file:file.name, rows:out, problems}; render(); }
+  catch(e){ S.ui.bpUp = {file:file.name, error:"This file couldn't be read. Use the BPJS template (.xlsx)."}; render(); }
+}
+function bpjsUpCard(){
+  const U = S.ui.bpUp, close = `<button class="ib plain" type="button" data-act="bpjs-upclose" aria-label="Close">${ic("x")}</button>`;
+  if(U.loading) return `<section class="card"><div class="empty"><b>Reading ${esc(U.file)}…</b></div></section>`;
+  if(U.error) return `<section class="card"><div class="card-h"><h2>${esc(U.file)}</h2>${close}</div><div class="card-b"><ul class="errs"><li>${esc(U.error)}</li></ul></div></section>`;
+  return `<section class="card"><div class="card-h"><span class="tile c2">${ic("upload")}</span><h2>${esc(U.file)}<br><span class="small muted" style="font-weight:500">${U.rows.length} employee(s) to update</span></h2>${close}</div>
+    <div class="card-b stack">${U.problems.length ? `<div class="note warn">${ic("alert")}<div>${U.problems.slice(0, 10).map(esc).join("<br>")}${U.problems.length > 10 ? `<br>… ${U.problems.length - 10} more` : ""}</div></div>` : ""}
+      <div class="row end"><button class="btn" type="button" data-act="bpjs-upclose">Cancel</button><button class="btn pri" type="button" data-act="bpjs-upgo" ${U.rows.length ? "" : "disabled"}>${ic("check")}Save ${U.rows.length} employee(s)</button></div></div></section>`;
+}
+/* ---------- Rekening Karyawan ---------- */
+function vBank(){
+  const q = (S.ui.bkQ || "").toLowerCase(), co = S.ui.bkCo || "", fin = isFinance();
+  const list = activeE().filter(e => !e.system && coOk(e, co) && (!q || (e.name + " " + e.empNo).toLowerCase().includes(q)) && (S.ui.bkF !== "missing" || !bankOf(e.id)?.account)).sort((a,b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name));
+  const all = activeE().filter(e => !e.system), done = all.filter(e => bankOf(e.id)?.account).length;
+  return `<div class="page-h"><div><h1>Rekening Karyawan</h1><p class="muted">Salary bank accounts. ${fin ? "Finance keeps them up to date — one by one or with the template." : "Kept by Finance — read-only for you."} The salary template and the payslips take the account from here.</p></div>
+      <div class="row">${fin ? `<button class="btn" type="button" data-act="bank-tpl">${ic("download")}Download template</button><label class="btn pri">${ic("upload")}Upload<input type="file" id="bank-file" accept=".xlsx,.xls" hidden></label>` : ""}</div></div>
+    ${S.ui.bkUp ? bankUpCard() : ""}
+    <div class="grid kpis k4">${kpi("Accounts recorded", `${done}/${all.length}`, "active employees", done < all.length ? "warn" : "")}</div>
+    <section class="card"><div class="card-b row" style="gap:10px;flex-wrap:wrap"><input type="search" id="bk-q" placeholder="Search name or ID" value="${esc(S.ui.bkQ || "")}" style="max-width:240px">${coSel("bk-co", S.ui.bkCo || "")}
+      <select id="bk-f" style="width:auto"><option value="">Everyone</option><option value="missing" ${S.ui.bkF === "missing" ? "selected" : ""}>No account yet</option></select></div>
+      <div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>Bank</th><th>Account no.</th><th>Account name</th><th>Updated</th><th></th></tr></thead><tbody>
+      ${list.map(e => { const b = bankOf(e.id); return `<tr><td data-l="Employee">${who(e.id, `${e.empNo} · ${coCode(e) || ""}`)}</td><td data-l="Bank">${esc(b?.bank || "—")}</td><td data-l="Account no." class="num">${b?.account ? `<b>${esc(b.account)}</b>` : `<span class="muted">—</span>`}</td><td data-l="Account name">${esc(b?.account ? (b.holder || e.name) : "—")}</td>
+        <td data-l="Updated" class="small muted">${b?.updatedAt ? `${fmt(b.updatedAt.slice(0, 10))} · ${esc(first(b.updatedBy))}` : ""}</td><td class="r">${fin ? `<button class="btn sm" type="button" data-act="bank-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : ""}</td></tr>`; }).join("") || `<tr><td colspan="6"><div class="empty">Nobody matches.</div></td></tr>`}</tbody></table></div></section>`;
+}
+const BANKS = ["BCA","BNI","BRI","Mandiri","BSI","CIMB Niaga","Permata","Danamon","BTN","OCBC","Maybank","Panin","BPD Bali","Bank Jago","SeaBank"];
+function mBank(){
+  const id = S.modal.id, e = emp(id), b = bankOf(id) || {}, k = "bank-" + id;
+  return `<form data-draft="${k}" data-submit="bank" data-id="${id}" novalidate><div class="md-h"><span class="tile c5">${ic("file")}</span><h2>Bank account · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b"><div class="fields"><label class="f"><span>Bank</span><input type="text" name="bank" list="dl-banks" value="${esc(dv(k, "bank", b.bank || ""))}" placeholder="e.g. BCA"><datalist id="dl-banks">${BANKS.map(x => `<option value="${x}">`).join("")}</datalist></label>
+    <label class="f"><span>Account no.</span><input type="text" name="account" inputmode="numeric" value="${esc(dv(k, "account", b.account || ""))}"></label>
+    <label class="f full"><span>Account name (atas nama)</span><input type="text" name="holder" value="${esc(dv(k, "holder", b.holder || e.name))}"></label></div>
+    ${S.ui.bkErr ? `<ul class="errs"><li>${esc(S.ui.bkErr)}</li></ul>` : ""}</div>
+  <div class="md-f">${b.account ? `<button class="btn link" type="button" data-act="bank-clear" data-id="${id}">${S.ui.bkClr === id ? "Tap again to remove" : "Remove account"}</button>` : ""}<span style="flex:1"></span><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save</button></div></form>`;
+}
+const cleanAcc = v => String(v || "").replace(/[\s.]/g, "").trim();
+async function bankWrite(list, label){
+  const now = new Date().toISOString();
+  await run(async () => { for(const x of list) await store.put("bank", {id:x.id, empId:x.id, bank:x.bank, account:x.account, holder:x.holder, updatedAt:now, updatedBy:S.me}); audit("bank_saved", label, `${list.length} account(s)`); },
+    list.length === 1 ? "Bank account saved." : `${list.length} bank accounts saved.`);
+}
+async function saveBank(id){
+  if(!isFinance()) return; const k = "bank-" + id, b = bankOf(id) || {}, e = emp(id);
+  const x = {id, bank:String(dv(k, "bank", b.bank || "")).trim().slice(0, 40), account:cleanAcc(dv(k, "account", b.account || "")), holder:String(dv(k, "holder", b.holder || e.name)).trim().slice(0, 80)};
+  if(!x.bank || !x.account){ S.ui.bkErr = "Fill in the bank and the account number."; renderModal(); return; }
+  if(!/^[0-9-]{5,30}$/.test(x.account)){ S.ui.bkErr = "The account number has only digits (and dashes)."; renderModal(); return; }
+  S.ui.bkErr = ""; S.modal = null; delete S.drafts[k]; renderModal(); await bankWrite([x], nm(id));
+}
+async function bankTemplate(){
+  try { const X = await loadXLSX(), wb = X.utils.book_new(), head = ["Employee ID","Name (info)","PT (info)","Bank","Account No","Account Name"];
+    const rows = activeE().filter(e => !e.system).sort((a,b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name)).map(e => { const b = bankOf(e.id) || {}; return [e.empNo, e.name, coCode(e), b.bank || "", b.account || "", b.account ? (b.holder || e.name) : ""]; });
+    const ws = X.utils.aoa_to_sheet([head].concat(rows)); ws["!cols"] = head.map(h => ({wch:Math.max(14, h.length + 4)}));
+    rows.forEach((r, i) => { if(r[4]) ws[X.utils.encode_cell({r:i + 1, c:4})] = {t:"s", v:String(r[4])}; });
+    X.utils.book_append_sheet(wb, ws, "Accounts");
+    X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([["Rekening Karyawan — how to fill"],[""],["• One row per employee; Employee ID must match the HRM."],["• Format the Account No column as Text before typing so Excel keeps leading zeros."],["• Rows with an empty Account No are skipped; Account Name defaults to the employee's name."]]), "How to use");
+    await download(`ONEderland_Bank_Accounts_${today()}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"})); }
+  catch(e){ toast("The template couldn't be created."); }
+}
+async function bankRead(file){
+  S.ui.bkUp = {loading:true, file:file.name}; render();
+  try { const X = await loadXLSX(), wb = X.read(await file.arrayBuffer(), {type:"array"}), rows = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:false, defval:""});
+    const hk = x => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, ""), head = (rows[0] || []).map(hk), col = (...l) => l.map(hk).map(x => head.indexOf(x)).find(i => i >= 0) ?? -1;
+    const ci = col("Employee ID"), cb = col("Bank", "Bank Name"), ca = col("Account No", "No. Rekening", "Account Number"), ch = col("Account Name", "Atas Nama"), out = [], problems = [];
+    for(const r of rows.slice(1)){ const no = String(r[ci] || "").trim(); if(!no) continue; const e = empByNo(no); if(!e){ problems.push(`No employee with ID “${no}”.`); continue; }
+      const acc = cleanAcc(r[ca]); if(!acc) continue;
+      if(!/^[0-9-]{5,30}$/.test(acc)){ problems.push(`${e.name}: account no. “${r[ca]}” isn't valid${/e\+/i.test(String(r[ca])) ? " — Excel turned it into a number; format the column as Text" : ""}.`); continue; }
+      const bank = String(r[cb] || "").trim(); if(!bank){ problems.push(`${e.name}: the bank is empty.`); continue; }
+      out.push({id:e.id, bank:bank.slice(0, 40), account:acc, holder:String(r[ch] || "").trim().slice(0, 80) || e.name}); }
+    S.ui.bkUp = {file:file.name, rows:out, problems}; render(); }
+  catch(e){ S.ui.bkUp = {file:file.name, error:"This file couldn't be read. Use the bank account template (.xlsx)."}; render(); }
+}
+function bankUpCard(){
+  const U = S.ui.bkUp, close = `<button class="ib plain" type="button" data-act="bank-upclose" aria-label="Close">${ic("x")}</button>`;
+  if(U.loading) return `<section class="card"><div class="empty"><b>Reading ${esc(U.file)}…</b></div></section>`;
+  if(U.error) return `<section class="card"><div class="card-h"><h2>${esc(U.file)}</h2>${close}</div><div class="card-b"><ul class="errs"><li>${esc(U.error)}</li></ul></div></section>`;
+  return `<section class="card"><div class="card-h"><span class="tile c5">${ic("upload")}</span><h2>${esc(U.file)}<br><span class="small muted" style="font-weight:500">${U.rows.length} account(s) to save</span></h2>${close}</div>
+    <div class="card-b stack">${U.problems.length ? `<div class="note warn">${ic("alert")}<div>${U.problems.slice(0, 10).map(esc).join("<br>")}</div></div>` : ""}
+      <div class="row end"><button class="btn" type="button" data-act="bank-upclose">Cancel</button><button class="btn pri" type="button" data-act="bank-upgo" ${U.rows.length ? "" : "disabled"}>${ic("check")}Save ${U.rows.length} account(s)</button></div></div></section>`;
+}
 function vPayroll(){
   if(!isPayroll()) return `<div class="card empty">Payroll is only available to Finance, HRD and Admin.</div>`;
   const tab = S.ui.paytab || "runs";
@@ -3460,12 +3657,19 @@ async function payTemplate(){
     const head = PAY_FIXED.concat(c.income, c.deduction, PAY_BANK, ["PT (info)"]);   // no attendance columns (not on the payslip since 4.26.1)
     const groups = PAY_FIXED.map(() => "").concat(["Penambah"], c.income.slice(1).map(() => ""), ["Pengurang"], c.deduction.slice(1).map(() => ""), ["Transfer"], PAY_BANK.slice(1).map(() => ""), [""]);
     const list = activeE().filter(e => !e.system && e.joinDate <= `${ym}-31` && (!e.exitDate || e.exitDate >= `${ym}-01`)).sort((a,b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name));
-    let withAtt = 0;
-    const rows = list.map(e => { const R = payRecap(e, ym); if(R.has) withAtt++;
-      return [e.empNo, e.name, "", divOf(e), privOf(e.id).contract?.type || ""]   /* Status = contract type only; empty when no contract is recorded */.concat(c.income.map(() => ""), c.deduction.map(() => ""), PAY_BANK.map(() => ""), [coOf(e)?.name || ""]); });
-    const ws = X.utils.aoa_to_sheet([["Salary month", ym, periodLabel(ym)], groups].concat([head], rows)); ws["!cols"] = head.map(h => ({wch:Math.max(12, h.length + 3)})); X.utils.book_append_sheet(wb, ws, "Salaries");
+    /* BPJS columns come from Iuran BPJS and the bank columns from Rekening Karyawan; "BPJS … All" = staff + company as an Excel formula */
+    const items = c.income.map(k => ["i", k]).concat(c.deduction.map(k => ["d", k])), bk = items.map(([, k]) => payBpjsKey(k)), off = PAY_FIXED.length;
+    const rows = list.map(e => { const v = bpjsAmounts(e.id), bd = bankOf(e.id);
+      return [e.empNo, e.name, "", divOf(e), privOf(e.id).contract?.type || ""]   /* Status = contract type only; empty when no contract is recorded */
+        .concat(bk.map(x => x && v && x[1] !== "all" ? (v[x[0] + x[1]] || "") : ""), [bd?.bank || "", bd?.account || "", bd?.account ? (bd.holder || e.name) : ""], [coOf(e)?.name || ""]); });
+    const ws = X.utils.aoa_to_sheet([["Salary month", ym, periodLabel(ym)], groups].concat([head], rows));
+    const colOf = (prog, part) => bk.findIndex(x => x && x[0] === prog && x[1] === part);
+    rows.forEach((row, ri) => { const R0 = ri + 3; bk.forEach((x, j) => { if(!x || x[1] !== "all") return; const a = colOf(x[0], "staff"), b = colOf(x[0], "co"), v = bpjsAmounts(list[ri].id); if(a < 0 || b < 0) { if(v) ws[X.utils.encode_cell({r:R0, c:off + j})] = {t:"n", v:v[x[0] + "staff"] + v[x[0] + "co"]}; return; }
+      const A = X.utils.encode_cell({r:R0, c:off + a}), B = X.utils.encode_cell({r:R0, c:off + b}); ws[X.utils.encode_cell({r:R0, c:off + j})] = {t:"n", f:`${A}+${B}`, v:(Number(row[off + a]) || 0) + (Number(row[off + b]) || 0)}; });
+      const ac = off + items.length + 1, cell = X.utils.encode_cell({r:R0, c:ac}); if(row[ac]) ws[cell] = {t:"s", v:String(row[ac])}; }); ws["!cols"] = head.map(h => ({wch:Math.max(12, h.length + 3)})); X.utils.book_append_sheet(wb, ws, "Salaries");
     const help = X.utils.aoa_to_sheet([["How to fill the salary sheet"],[""],["• One row per employee. Employee ID must match the HRM (it's pre-filled for all active employees)."],["• Amounts in rupiah without “Rp” or dots, e.g. 10500000 (decimals with a point: 2101595.15). Leave empty or 0 for none."],["• Payslip No is optional — leave it empty to number automatically (e.g. 106/" + c.prefix + "/VII/2026)."],["• Division and Status are pre-filled from the employee's profile (Status = contract type, e.g. PKWT); change them if this payslip needs something else, or clear them to use the profile."],["• Columns under “Penambah” are income and under “Pengurang” are deductions — add, remove or rename columns there and the payslip follows. Take home pay = total Penambah − total Pengurang."],["• Bank / Account No / Account Name are printed under “Ditransfer ke” on the payslip (optional)."],["• Choose the month and pay date in the HRM when uploading. Uploading the same month again replaces those payslips (marked revised)."],["• Each payslip PDF is protected with the employee's date of birth (DDMMYYYY). Employees without a date of birth on their profile are skipped."],
       ["• The PT (info) column is for reference only and is ignored when you upload."],
+      ["• BPJS columns are filled from Iuran BPJS (HRD) and the Bank columns from Rekening Karyawan (Finance). “BPJS … All” is a formula: staff + company. Change a number here only for this month — the next template uses the HRM data again."],
       ["• Overtime is filled in by Finance (it is treated differently per case). The Attendance report shows the overtime hours per person for reference."],
       ["• Uploading for a month: the month in cell B1 is used (you can still change it before publishing)."]]);
     help["!cols"] = [{wch:120}]; X.utils.book_append_sheet(wb, help, "How to use");
@@ -3521,7 +3725,8 @@ function buildPay(P){
     const gross = inc.reduce((s, [, v]) => s + v, 0), dd = ded.reduce((s, [, v]) => s + v, 0);
     if(!gross){ warn.push(`${e.name}: no income — skipped.`); continue; }
     const R0 = payRecap(e, P.period), oti = incNames.findIndex(k => /overtime|lembur/i.test(k));
-    const bank = cbank >= 0 || cacc >= 0 ? {name:cbank >= 0 ? String(r[cbank]).trim() : "", account:cacc >= 0 ? String(r[cacc]).trim() : "", holder:chold >= 0 ? String(r[chold]).trim() : ""} : null;
+    const b0 = cbank >= 0 || cacc >= 0 ? {name:cbank >= 0 ? String(r[cbank]).trim() : "", account:cacc >= 0 ? String(r[cacc]).trim() : "", holder:chold >= 0 ? String(r[chold]).trim() : ""} : null, bd = bankOf(e.id);
+    const bank = b0 && (b0.name || b0.account) ? b0 : bd ? {name:bd.bank || "", account:bd.account || "", holder:bd.holder || e.name} : b0;   // empty in the sheet → Rekening Karyawan
     const prev = existing.find(x => x.empId === e.id);
     const no = (cno >= 0 && String(r[cno]).trim()) || prev?.no || `${++seq}/${c.prefix}/${ROMAN[m-1]}/${y}`;
     items.push({empId:e.id, period:P.period, payDate:P.payDate || `${P.period}-28`, no, division:cdiv >= 0 ? String(r[cdiv]).trim() : "", status:cst >= 0 ? String(r[cst]).trim() : "",
@@ -4761,7 +4966,7 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, aptpl:mApTpl, apreq:mApReq, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, bpjs:mBpjs, bank:mBank, aptpl:mApTpl, apreq:mApReq, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
@@ -5247,8 +5452,9 @@ function render(){
   else {
     if(S.mode !== "db" && !emp(S.me)) pickMe();
     if(S.view === "system" && !realAdmin()) S.view = "dashboard";
-    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, roster:vRoster, payroll:vPayroll, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
+    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, roster:vRoster, payroll:vPayroll, bpjs:vBpjs, bank:vBank, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
     if(["recruitment","reminders","settings","attendance"].includes(S.view) && !isMgmt()) S.view = "dashboard";
+    if((S.view === "bpjs" && !seeBpjs()) || (S.view === "bank" && !isPayroll())) S.view = "dashboard";
     if(S.view === "directory" && !isLead()) S.view = "dashboard";
     html = (views[S.view] || vDashboard)();
   }
@@ -5442,6 +5648,16 @@ document.addEventListener("click", async ev => {
     case "aptpl-row-add": { const W = S.ui.tplEdit; if(!W) return; W[v].push([uid("k"), "", v === "kpi" ? 0 : 1, ""]); renderModal(); return; }
     case "aptpl-row-del": { const W = S.ui.tplEdit, [sec, i] = v.split("."); if(!W) return; W[sec].splice(Number(i), 1); renderModal(); return; }
     case "aptpl-save": apTplSave(); return;
+    case "bpjs-edit": if(!isHR()) return; S.ui.bpErr = ""; S.modal = {kind:"bpjs", id}; renderModal(); return;
+    case "bpjs-tpl": bpjsTemplate(); return;
+    case "bpjs-upclose": S.ui.bpUp = null; render(); return;
+    case "bpjs-upgo": { const U = S.ui.bpUp; if(!U?.rows?.length || !isHR()) return; S.ui.bpUp = null; await bpjsWrite(U.rows, `upload ${U.file}`); return; }
+    case "bank-edit": if(!isFinance()) return; S.ui.bkErr = ""; S.ui.bkClr = ""; S.modal = {kind:"bank", id}; renderModal(); return;
+    case "bank-clear": if(!isFinance()) return; if(S.ui.bkClr !== id){ S.ui.bkClr = id; renderModal(); return; } S.ui.bkClr = ""; S.modal = null; renderModal();
+      await run(async () => { await store.del("bank", id); audit("bank_removed", nm(id), ""); }, "Bank account removed."); return;
+    case "bank-tpl": bankTemplate(); return;
+    case "bank-upclose": S.ui.bkUp = null; render(); return;
+    case "bank-upgo": { const U = S.ui.bkUp; if(!U?.rows?.length || !isFinance()) return; S.ui.bkUp = null; await bankWrite(U.rows, `upload ${U.file}`); return; }
     case "pd-edit": S.ui.pdErr = ""; S.modal = {kind:"pd", id}; renderModal(); return;
     case "pd-view": pdView(id, v); return;
     case "pd-file-del": pdFileDel(id, v); return;
@@ -5520,6 +5736,7 @@ document.addEventListener("input", ev => {
   if(t.classList?.contains("inv")){ t.classList.remove("inv"); t.removeAttribute("aria-invalid"); t.closest(".f")?.classList.remove("inv-l"); }
   if(t.id === "q"){ S.q = t.value; S.pop = t.value.trim() ? "search" : null; renderTop(); const q = document.getElementById("q"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; }
   if(t.id === "dq"){ S.ui.dq = t.value; render(); return; }
+  if(t.id === "bp-q" || t.id === "bk-q"){ S.ui[t.id === "bp-q" ? "bpQ" : "bkQ"] = t.value; render(); const q = document.getElementById(t.id); if(q){ q.focus(); q.setSelectionRange(q.value.length, q.value.length); } return; }
   if(t.id === "aud-q"){ S.ui.audit.q = t.value; render(); return; }
   if(t.id === "restore-confirm"){ S.ui.restore.confirm = t.value.trim(); return; }
   if(t.dataset?.tpl !== undefined && S.ui.tplEdit){ const W = S.ui.tplEdit, [a, i, j] = t.dataset.tpl.split("."); if(i === undefined) W[a] = t.value; else W[a][Number(i)][Number(j)] = j === "2" ? Number(t.value) || 0 : t.value;
@@ -5556,6 +5773,9 @@ document.addEventListener("change", async ev => {
   if(t.id === "emp-file"){ if(t.files?.[0]) readEmpFile(t.files[0]); return; }
   if(t.id === "emp-addnew"){ S.ui.empImp.addNew = t.checked; render(); return; }
   if(t.id === "att-file"){ if(t.files?.[0]) readAttFile(t.files[0]); return; }
+  if(t.id === "bpjs-file"){ if(t.files?.[0]) bpjsRead(t.files[0]); t.value = ""; return; }
+  if(t.id === "bank-file"){ if(t.files?.[0]) bankRead(t.files[0]); t.value = ""; return; }
+  if(["bp-co","bp-f","bk-co","bk-f"].includes(t.id)){ S.ui[{"bp-co":"bpCo","bp-f":"bpF","bk-co":"bkCo","bk-f":"bkF"}[t.id]] = t.value; render(); return; }
   if(t.id === "pay-file"){ if(t.files?.[0]){ await readPayFile(t.files[0]); payCheck(); } return; }
   if(t.id === "pay-month" && S.ui.payParse){ if(/^\d{4}-\d{2}$/.test(t.value)){ S.ui.payParse.period = t.value; S.ui.payParse.payDate = ""; } render(); return; }
   if(t.id === "pay-date" && S.ui.payParse){ S.ui.payParse.payDate = t.value; render(); return; }
@@ -5654,6 +5874,8 @@ document.addEventListener("submit", async ev => {
   if(s === "ctedit") return saveContractEdit();
   if(s === "shift") return saveShift(f.dataset.id);
   if(s === "pd") return savePersonal(f.dataset.id);
+  if(s === "bpjs") return saveBpjs(f.dataset.id);
+  if(s === "bank") return saveBank(f.dataset.id);
   if(s === "apreq") return apReqSave();
   if(s === "quota") return saveQuota();
   if(s === "ann") return saveAnn();
