@@ -146,3 +146,7 @@ Multi-MB kop/cap images made `generate` fail with "CPU Time exceeded" / "Memory 
 - `HRM.uploadPayAsset` shrinks the picture with a canvas before upload (kop/footer ≤ 1400×400 px, cap/tanda tangan ≤ 420×420 px); new paths end in `-s.png` / `-s.jpg`.
 - `ensurePayAssets()` (app.js) runs once per session before preview/publish: every settings picture without `-s.` is downloaded, shrunk, re-uploaded (`HRM.optimizePayAsset`) and the settings path replaced. The old file stays in storage.
 - Publish sends 2 employees per request; preview 12 per PDF.
+
+### v4.30.4 — no general kop/cap/footer, no overtime calculation
+- Payroll settings keep only the general **signature** (+ Signed by name/title). Kop, footer and cap are per PT (`payruns/settings.co.<ptId>`); the general `letterhead`/`stamp`/`footer` keys were removed from the DB. An employee without a PT gets the plain header.
+- Overtime is no longer shown or configured (Attendance report column/KPI, CSV, profile KPI, payroll upload check, `otMin` setting). Finance enters the Overtime amount by hand in the salary sheet. `computeAtt` still counts `r.ot` internally but nothing displays it.
