@@ -9,6 +9,16 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // payslip pictures: kop/footer at most 1400×400 px, cap/tanda tangan at most 420×420 px (plenty for print on an A4 payslip)
+  async function shrinkPayImage(blob, kind) {
+    const wide = kind === "letterhead" || kind === "footer", maxW = wide ? 1400 : 420, maxH = wide ? 400 : 420;
+    let bmp; try { bmp = await createImageBitmap(blob); } catch (e) { throw { message: "the picture couldn't be read — use a PNG or JPG" }; }
+    const k = Math.min(1, maxW / bmp.width, maxH / bmp.height), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const cx = cv.getContext("2d"); cx.imageSmoothingQuality = "high"; cx.drawImage(bmp, 0, 0, w, h); if (bmp.close) bmp.close();
+    const jpg = blob.type === "image/jpeg";
+    return await new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no({ message: "the picture couldn't be resized" })), jpg ? "image/jpeg" : "image/png", 0.9));
+  }
 
   if (!window.supabase || !CFG.supabaseUrl || !CFG.supabaseKey) {
     document.addEventListener("DOMContentLoaded", () => showFatal("The app isn't configured yet (js/config.js)."));
@@ -591,11 +601,21 @@
     },
     async uploadPayAsset(kind, file) {
       if (!/^(letterhead|stamp|signature|footer)$/.test(kind)) throw { message: "bad asset" };
-      const type = file.type === "image/jpeg" ? "image/jpeg" : "image/png";
-      const path = `_assets/${kind}-${Date.now()}.${type === "image/jpeg" ? "jpg" : "png"}`;
-      const { error } = await sb.storage.from("payslips").upload(path, file, { contentType: type, upsert: false });
+      const small = await shrinkPayImage(file, kind);   // resized in the browser so the payslip server never has to decode a huge picture
+      const type = small.type === "image/jpeg" ? "image/jpeg" : "image/png";
+      const path = `_assets/${kind}-${Date.now()}-s.${type === "image/jpeg" ? "jpg" : "png"}`;
+      const { error } = await sb.storage.from("payslips").upload(path, small, { contentType: type, upsert: false });
       if (error) throw mapErr(error);
       return path;
+    },
+    // re-size an image uploaded before resizing existed; returns the new path (or the same one if it is already small)
+    async optimizePayAsset(path) {
+      if (!path || /-s\.(png|jpg)$/.test(path)) return path;
+      const kind = (String(path).match(/^_assets\/(letterhead|stamp|signature|footer)-/) || [])[1];
+      if (!kind) return path;
+      const { data, error } = await sb.storage.from("payslips").download(path);
+      if (error || !data) throw mapErr(error || { message: "download failed" });
+      return this.uploadPayAsset(kind, data);
     },
     async payAssetUrl(path) {
       const { data, error } = await sb.storage.from("payslips").createSignedUrl(path, 600);

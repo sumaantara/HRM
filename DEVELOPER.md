@@ -139,3 +139,10 @@ Add `http://localhost:8080/**` to Supabase → Authentication → Redirect URLs 
 
 - No automated tests are stored in the repo yet — test by hand as in rule 6.
 - `js/app.js` is one large file; split it only in a dedicated PR, not mixed with features.
+
+### Payslip pictures are resized in the browser (v4.30.3)
+The payslip edge function has ~2 s CPU / ~256 MB per request; jsPDF decodes every PNG in pure JS, once per encrypted PDF.
+Multi-MB kop/cap images made `generate` fail with "CPU Time exceeded" / "Memory limit exceeded" (HTTP 546).
+- `HRM.uploadPayAsset` shrinks the picture with a canvas before upload (kop/footer ≤ 1400×400 px, cap/tanda tangan ≤ 420×420 px); new paths end in `-s.png` / `-s.jpg`.
+- `ensurePayAssets()` (app.js) runs once per session before preview/publish: every settings picture without `-s.` is downloaded, shrunk, re-uploaded (`HRM.optimizePayAsset`) and the settings path replaced. The old file stays in storage.
+- Publish sends 2 employees per request; preview 12 per PDF.

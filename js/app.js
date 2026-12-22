@@ -411,7 +411,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.30.2", SCHEMA = 2;
+const APP_VERSION = "4.30.3", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3803,20 +3803,32 @@ function openPdf(b64, name){
   const url = URL.createObjectURL(new Blob([a], {type:"application/pdf"})); const w = window.open(url, "_blank"); if(!w) download(name || "Payslip_preview.pdf", a); setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 /* preview one payslip or all of them: one PDF with a page per employee (25 per PDF), marked PREVIEW, not saved */
+/* pictures uploaded before v4.30.3 can be several MB / thousands of px: the payslip server ran out of CPU and memory decoding them.
+   Shrink them once in the browser (same picture, print size) and point the settings at the small copies. */
+async function ensurePayAssets(){
+  if(S.ui.payOptDone || !window.HRM?.optimizePayAsset) return;
+  const c = paySet(), keys = ["letterhead","stamp","signature","footer"].filter(k => c[k]).map(k => [k, c[k]]);
+  for(const [id, o] of Object.entries(c.co || {})) for(const f of ["letterhead","stamp","footer"]) if(o?.[f]) keys.push([`co:${id}:${f}`, o[f]]);
+  const todo = keys.filter(([, p]) => !/-s\.(png|jpg)$/.test(p)); if(!todo.length){ S.ui.payOptDone = true; return; }
+  toast(`Optimizing ${todo.length} payslip picture${todo.length > 1 ? "s" : ""} (one time)…`);
+  for(const [k, p] of todo){ try { const np = await window.HRM.optimizePayAsset(p); if(np && np !== p) await savePaySetRaw(k, np); } catch(e){ console.warn("optimize", k, e); } }
+  S.ui.payOptDone = true; S.ui.payImgLoaded = false;
+}
 async function payPreview(items){
-  items = [].concat(items); toast(items.length > 1 ? `Building the preview of ${items.length} payslips…` : "Building preview…");
+  items = [].concat(items); await ensurePayAssets(); toast(items.length > 1 ? `Building the preview of ${items.length} payslips…` : "Building preview…");
   const noDob = [];
-  try { for(let i = 0; i < items.length; i += 25){ const part = items.slice(i, i + 25), r = await window.HRM.payslip("preview", part);
-      if(r.preview) openPdf(r.preview, items.length > 25 ? `Payslip_preview_${i / 25 + 1}.pdf` : undefined); noDob.push(...(r.noDob || (r.hasBirthDate === false ? [part[0].empId] : []))); }
+  try { for(let i = 0; i < items.length; i += 12){ const part = items.slice(i, i + 12), r = await window.HRM.payslip("preview", part);
+      if(r.preview) openPdf(r.preview, items.length > 12 ? `Payslip_preview_${i / 12 + 1}.pdf` : undefined); noDob.push(...(r.noDob || (r.hasBirthDate === false ? [part[0].empId] : []))); }
     if(noDob.length) toast(`${noDob.map(nm).join(", ")}: no date of birth — the real payslip can't be published until it's added.`); }
   catch(e){ toast("Preview failed: " + (e?.message || "server error")); }
 }
 async function payPublish(){
   const P = S.ui.payParse, R = buildPay(P); if(!R.items.length || R.problems.length) return;
-  S.ui.payProgress = {done:0, total:R.items.length}; render();
+  S.ui.payProgress = {done:0, total:R.items.length}; render(); await ensurePayAssets();
   const ok = [], fail = [];
-  for(let i = 0; i < R.items.length; i += 8){
-    const batch = R.items.slice(i, i + 8);
+  // 2 per request: each payslip is its own encrypted PDF, and the server has ~2 s of CPU per request
+  for(let i = 0; i < R.items.length; i += 2){
+    const batch = R.items.slice(i, i + 2);
     try { const r = await window.HRM.payslip("generate", batch); for(const x of r.results || []) (x.ok ? ok : fail).push(x); }
     catch(e){ for(const x of batch) fail.push({empId:x.empId, error:e?.message || "server error"}); }
     S.ui.payProgress.done = Math.min(R.items.length, i + batch.length); render();
@@ -5858,7 +5870,7 @@ document.addEventListener("change", async ev => {
   if(t.id === "pay-period"){ S.ui.payPeriod = t.value; render(); return; }
   if(t.id === "pay-tpl-month"){ if(/^\d{4}-\d{2}$/.test(t.value)) S.ui.payMonth = t.value; render(); return; }
   if(t.dataset.payset){ if(isPayroll()) await savePaySet(t.dataset.payset, t.value); return; }
-  if(t.dataset.payimg){ const f = t.files?.[0]; if(!f || !isPayroll()) return; if(f.size > 2e6){ toast("Use an image under 2 MB."); return; }
+  if(t.dataset.payimg){ const f = t.files?.[0]; if(!f || !isPayroll()) return; if(f.size > 10e6){ toast("Use an image under 10 MB."); return; }
     try { const path = await window.HRM.uploadPayAsset(t.dataset.payimg.split(":").pop(), f); await savePaySetRaw(t.dataset.payimg, path); S.ui.payImgLoaded = false; toast("Uploaded."); render(); } catch(e){ toast("Upload failed: " + (e?.message || "try again")); } return; }
   if(t.id === "restore-file"){ if(t.files?.[0]) readRestoreFile(t.files[0]); return; }
   if(t.dataset.rsel){ S.ui.restore.sel[t.dataset.rsel] = t.checked; render(); return; }
