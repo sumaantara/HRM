@@ -411,7 +411,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.30.1", SCHEMA = 2;
+const APP_VERSION = "4.30.2", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -5431,6 +5431,37 @@ async function inviteMany(ids){
 const autoInvite = () => cfg().autoInvite !== false;
 const sampleCount = () => COLS.reduce((n,c) => n + (S.D[c] || []).filter(x => x.example).length, 0);
 const sampleBtn = () => `<button class="btn bad" type="button" data-act="wipe-sample">${ic("trash")}${S.ui.wipe ? "Click again to delete permanently" : "Remove sample data"}</button>`;
+/* ---------- Admin: delete uploaded finance data (e.g. dummy data from testing) ----------
+   payroll: published payslips (records + PDF files), payroll runs and upload history — the payslip layout (kop, footer, stamp) is kept
+   bpjs:    every Iuran BPJS record, its upload history and the BPJS status on the profiles
+   bank:    every Rekening Karyawan record and its upload history */
+const WIPE = [["payroll","Payroll — published payslips","payslip PDFs, payroll runs and upload history (the payslip layout, kop, footer and stamp stay)"],["bpjs","Iuran BPJS","all BPJS records, upload history and the BPJS status on profiles"],["bank","Rekening Karyawan","all bank accounts and upload history"]];
+const wipeCount = k => k === "payroll" ? (S.R.payslips || []).length + (S.R.payruns || []).filter(x => x.id !== "settings").length : (S.R[k] || []).length;
+function wipeCard(){
+  if(!realAdmin()) return "";
+  const W = S.ui.wipe || {}, sel = WIPE.filter(([k]) => W[k]), word = "HAPUS";
+  return `<div class="card-b stack" style="border-bottom:1px solid var(--line)"><h3 class="sub" style="margin:0">Delete uploaded finance data</h3>
+    <p class="muted" style="margin:0">For test or dummy uploads. Deleted data can't be brought back except from a backup — download one first in Backup & Restore.</p>
+    ${WIPE.map(([k, l, h]) => `<label class="chk"><input type="checkbox" data-wipe="${k}" ${W[k] ? "checked" : ""}><span><b>${l}</b> <span class="tag">${wipeCount(k)}</span><br><span class="small muted">${h}</span></span></label>`).join("")}
+    ${sel.length ? `<div class="note warn">${ic("alert")}<div style="flex:1">This permanently deletes ${sel.map(([, l]) => `<b>${l}</b>`).join(", ")}. Employees no longer see deleted payslips. Type <b>${word}</b> to confirm.
+      <div class="row" style="margin-top:8px;gap:8px"><input type="text" id="wipe-word" placeholder="${word}" style="max-width:160px" autocomplete="off" value="${esc(W.word || "")}"><button class="btn bad" type="button" data-act="wipe-go" ${String(W.word || "").trim().toUpperCase() === word ? "" : "disabled"}>${ic("trash")}Delete</button></div></div></div>` : ""}</div>`;
+}
+async function wipeGo(){
+  if(!realAdmin()) return; const W = S.ui.wipe || {}; if(String(W.word || "").trim().toUpperCase() !== "HAPUS") return;
+  const done = [];
+  await run(async () => {
+    if(W.payroll){ let n = 0;
+      for(const p of (S.R.payslips || []).slice()){ if(p.file && window.HRM?.removePayslip) try { await window.HRM.removePayslip(p.file); } catch(e){} await store.del("payslips", p.id); n++; }
+      for(const r of (S.R.payruns || []).filter(x => x.id !== "settings")) await store.del("payruns", r.id);
+      done.push(`${n} payslip(s)`); }
+    if(W.bpjs){ const L = (S.R.bpjs || []).slice(); for(const b of L) await store.del("bpjs", b.id);
+      for(const e of E().filter(x => x.bpjs)){ const e2 = clone(e); delete e2.bpjs; await store.put("employees", e2); }
+      done.push(`${L.filter(x => !isLog(x)).length} BPJS record(s)`); }
+    if(W.bank){ const L = (S.R.bank || []).slice(); for(const b of L) await store.del("bank", b.id); done.push(`${L.filter(x => !isLog(x)).length} bank account(s)`); }
+    audit("finance_data_deleted", done.join(", "), "");
+  }, `Deleted: ${WIPE.filter(([k]) => W[k]).map(([, l]) => l).join(", ")}.`);
+  S.ui.wipe = {}; render();
+}
 function sysMaint(){
   const exN = sampleCount();
   const sampleCard = exN ? `<div class="card-b stack" style="border-bottom:1px solid var(--line)"><h3 class="sub" style="margin:0">Sample data</h3>
@@ -5438,7 +5469,7 @@ function sysMaint(){
     <div>${realAdmin() ? sampleBtn() : `<span class="small muted">Only Admin can remove sample data.</span>`}</div></div>` : "";
   const sys = SYS(), n = (k, l, h, min, max) => `<label class="f"><span>${l}</span><input type="number" min="${min}" max="${max}" data-cfg="system.${k}" value="${sys[k]}"><small>${h}</small></label>`;
   const btn = (k, l, cls) => `<button class="btn sm ${cls||""}" type="button" data-act="maint" data-v="${k}">${S.ui.confirmMaint === k ? "Click again to confirm" : l}</button>`;
-  return `${sampleCard}<div class="card-b stack"><h3 class="sub" style="margin:0">Data retention</h3>
+  return `${sampleCard}${wipeCard()}<div class="card-b stack"><h3 class="sub" style="margin:0">Data retention</h3>
     <div class="fields">${n("notifDays","Keep notifications (days)","Older notifications are removed by the cleanup below.",14,730)}${n("reqYears","Keep leave & WFH requests (years)","Older closed requests are archived (deleted after a backup).",1,10)}
       ${n("attMonths","Keep attendance (months)","Older attendance months are archived.",6,120)}${n("anonYears","Anonymize former employees after (years)","Personal data of people who left is removed; headcount history stays.",1,10)}</div>
     <label class="f" style="max-width:320px"><span>Company time zone</span><select data-cfg="timezone">${[["Asia/Makassar","WITA — Bali, Gili, Lombok (UTC+8)"],["Asia/Jakarta","WIB — Jakarta, Surabaya (UTC+7)"],["Asia/Jayapura","WIT (UTC+9)"]].map(([v,l]) => `<option value="${v}" ${TZ()===v?"selected":""}>${l}</option>`).join("")}</select><small>Decides what “today” means for deadlines, reminders and backdating rules.</small></label></div>
@@ -5701,6 +5732,7 @@ document.addEventListener("click", async ev => {
     case "bank-upclose": S.ui.bkUp = null; render(); return;
     case "bank-upgo": { const U = S.ui.bkUp; if(!U?.rows?.length || !isFinance()) return; S.ui.bkUp = null; await bankWrite(U.rows, `upload ${U.file}`);
       await logUpload("bank", {kind:"bank", file:U.file, ok:U.rows.length, failed:U.problems.length, items:U.problems.map(pr => ({name:pr.split(":")[0].replace(/^No employee with ID.*/, "—"), error:pr}))}); render(); return; }
+    case "wipe-go": wipeGo(); return;
     case "pd-edit": S.ui.pdErr = ""; S.modal = {kind:"pd", id}; renderModal(); return;
     case "pd-view": pdView(id, v); return;
     case "pd-file-del": pdFileDel(id, v); return;
@@ -5779,6 +5811,7 @@ document.addEventListener("input", ev => {
   if(t.classList?.contains("inv")){ t.classList.remove("inv"); t.removeAttribute("aria-invalid"); t.closest(".f")?.classList.remove("inv-l"); }
   if(t.id === "q"){ S.q = t.value; S.pop = t.value.trim() ? "search" : null; renderTop(); const q = document.getElementById("q"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; }
   if(t.id === "dq"){ S.ui.dq = t.value; render(); return; }
+  if(t.id === "wipe-word"){ S.ui.wipe = Object.assign({}, S.ui.wipe, {word:t.value}); const b = document.querySelector('[data-act="wipe-go"]'); if(b) b.disabled = t.value.trim().toUpperCase() !== "HAPUS"; return; }
   if(t.id === "bp-q" || t.id === "bk-q"){ S.ui[t.id === "bp-q" ? "bpQ" : "bkQ"] = t.value; render(); const q = document.getElementById(t.id); if(q){ q.focus(); q.setSelectionRange(q.value.length, q.value.length); } return; }
   if(t.id === "aud-q"){ S.ui.audit.q = t.value; render(); return; }
   if(t.id === "restore-confirm"){ S.ui.restore.confirm = t.value.trim(); return; }
@@ -5849,6 +5882,7 @@ document.addEventListener("change", async ev => {
   if(t.dataset.jobacc !== undefined){ const name = t.dataset.jobacc, list = JOBS().map(j => j.name === name ? Object.assign({}, j, {access:t.value}) : j); S.config = Object.assign(clone(cfg()), {jobLevels:list});
     return updateJobs(list, e => { if(e.jobLevel !== name || e.role === "hrd") return null; const r = roleFor(name, false); return r !== e.role ? Object.assign(clone(e), {role:r}) : null; }, `Access for ${name} updated.`); }
   if(t.dataset.tplset && S.ui.tplEdit){ const W = S.ui.tplEdit, k = t.dataset.tplset; W[k] = t.checked ? [...new Set(W[k].concat([t.value]))] : W[k].filter(x => x !== t.value); return; }
+  if(t.dataset.wipe){ S.ui.wipe = Object.assign({}, S.ui.wipe, {[t.dataset.wipe]:t.checked}); render(); return; }
   if(t.dataset.offwd !== undefined){ const o = t.dataset.offwd, w = Number(t.dataset.w), cur = offSched(o).workdays || sched().workdays || [];
     await setCfg(`officeHours.${o}.workdays`, t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.dataset.wd){ const w = Number(t.dataset.wd), cur = sched().workdays || []; await setCfg("schedule.workdays", t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
