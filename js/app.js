@@ -443,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.42.1", SCHEMA = 2;
+const APP_VERSION = "4.42.2", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -4242,7 +4242,7 @@ async function logUpload(col, x){
 function logList(col){
   const L = (S.R[col] || []).filter(isLog).sort((a,b) => b.at.localeCompare(a.at)).slice(0, 40);
   if(!L.length) return `<div class="empty"><b>No uploads yet</b>Every upload is listed here with who did it, when, and what went wrong.</div>`;
-  const what = {publish:"Payslips published", check:"Salary sheet checked — not published", bpjs:"BPJS uploaded", bank:"Bank accounts uploaded"};
+  const what = {publish:"Payslips published", check:"Payroll sheet checked — not published", bpjs:"BPJS uploaded", bank:"Bank accounts uploaded"};
   return `<div class="list">${L.map(x => `<details class="li" style="display:block"><summary style="display:flex;gap:10px;align-items:center;cursor:pointer;flex-wrap:wrap">
       <span class="pill ${x.kind === "check" || (x.failed && !x.ok) ? "p-rejected" : x.failed ? "p-pending" : "p-approved"}">${x.kind === "check" ? "Not published" : x.failed ? (x.ok ? "Partly failed" : "Failed") : "OK"}</span>
       <b style="flex:1;min-width:200px">${esc(what[x.kind] || x.kind)}${x.period ? ` · ${esc(periodLabel(x.period))}` : ""}<br><span class="small muted" style="font-weight:400">${esc(x.file || "")}</span></b>
@@ -4253,8 +4253,8 @@ function logList(col){
 function vPayroll(){
   if(!isPayroll()) return `<div class="card empty">Payroll is only available to Finance, HRD and Admin.</div>`;
   const tab = S.ui.paytab || "runs";
-  const head = `<div class="page-h"><div><h1>Payroll</h1><p>Upload the month's salary sheet, check it, and publish password-protected payslips to every employee's profile. Employees download them from My Payslips.</p></div>
-    <div class="row"><label class="f" style="width:170px;margin:0"><span class="small">Salary month</span><input type="month" id="pay-tpl-month" value="${esc(payMonth())}"></label><button class="btn" type="button" data-act="pay-tpl" title="Salary sheet for ${esc(periodLabel(payMonth()))} with each person's attendance recap">${ic("doc")}Payroll template</button><button class="btn pri" type="button" data-act="pay-upload">${ic("upload")}Upload payroll</button></div></div>`;
+  const head = `<div class="page-h"><div><h1>Payroll</h1><p>Upload the month's payroll sheet, check it, and publish password-protected payslips to every employee's profile. Employees download them from My Payslips.</p></div>
+    <div class="row"><label class="f" style="width:170px;margin:0"><span class="small">Payroll month</span><input type="month" id="pay-tpl-month" value="${esc(payMonth())}"></label><button class="btn" type="button" data-act="pay-tpl" title="Payroll sheet for ${esc(periodLabel(payMonth()))} with each person's attendance recap">${ic("doc")}Payroll template</button><button class="btn pri" type="button" data-act="pay-upload">${ic("upload")}Upload payroll</button></div></div>`;
   const tabs = `<section class="card"><div class="tabs" role="tablist" style="padding:0 14px">${[["runs","Payslips"],["salaries","Salaries"],["log","Upload history"],["settings","Payslip layout"]].map(([k,l]) => `<button type="button" role="tab" data-act="paytab" data-v="${k}" aria-selected="${tab===k}">${l}</button>`).join("")}</div>`;
   return head + (S.ui.payUp ? payUploadPanel() : "") + tabs + (tab === "settings" ? paySettingsBody() : tab === "salaries" ? paySalariesBody() : tab === "log" ? `<div class="card-b">${logList("payruns")}</div>` : payRunsBody()) + `</section>`;
 }
@@ -4327,19 +4327,19 @@ async function payTemplate(){
           if(items[j][0] === "i" && /overtime|lembur/i.test(nmI) && seeSalary()){ const p = otPayFor(e.id, ym); if(p) return p; }   /* approved overtime claims (4.36) */
           if(items[j][0] === "d" && /unpaid/i.test(nmI) && sal?.basic){ const p = unpaidPayFor(e, ym, sal); if(p) return p; }   /* unpaid leave (4.38.2) */   /* from the contract / salary reviews (confidential) */
           return x && v && x[1] !== "all" ? (v[x[0] + x[1]] || "") : ""; }), [bd?.bank || "", bd?.account || "", bd?.account ? (bd.holder || e.name) : ""], [coOf(e)?.name || ""]); });
-    const ws = X.utils.aoa_to_sheet([["Salary month", ym, periodLabel(ym)], groups].concat([head], rows));
+    const ws = X.utils.aoa_to_sheet([["Payroll month", ym, periodLabel(ym)], groups].concat([head], rows));
     const colOf = (prog, part) => bk.findIndex(x => x && x[0] === prog && x[1] === part);
     rows.forEach((row, ri) => { const R0 = ri + 3; bk.forEach((x, j) => { if(!x || x[1] !== "all") return; const a = colOf(x[0], "staff"), b = colOf(x[0], "co"), v = bpjsAmounts(list[ri].id); if(a < 0 || b < 0) { if(v) ws[X.utils.encode_cell({r:R0, c:off + j})] = {t:"n", v:v[x[0] + "staff"] + v[x[0] + "co"]}; return; }
       const A = X.utils.encode_cell({r:R0, c:off + a}), B = X.utils.encode_cell({r:R0, c:off + b}); ws[X.utils.encode_cell({r:R0, c:off + j})] = {t:"n", f:`${A}+${B}`, v:(Number(row[off + a]) || 0) + (Number(row[off + b]) || 0)}; });
-      const ac = off + items.length + 1, cell = X.utils.encode_cell({r:R0, c:ac}); if(row[ac]) ws[cell] = {t:"s", v:String(row[ac])}; }); ws["!cols"] = head.map(h => ({wch:Math.max(12, h.length + 3)})); X.utils.book_append_sheet(wb, ws, "Salaries");
-    const help = X.utils.aoa_to_sheet([["How to fill the salary sheet"],[""],["• One row per employee. Employee ID must match the HRM (it's pre-filled for all active employees)."],["• Amounts in rupiah without “Rp” or dots, e.g. 10500000 (decimals with a point: 2101595.15). Leave empty or 0 for none."],["• Payslip No is optional — leave it empty to number automatically (e.g. 106/" + c.prefix + "/VII/2026)."],["• Division and Status are pre-filled from the employee's profile (Status = contract type, e.g. PKWT); change them if this payslip needs something else, or clear them to use the profile."],["• Columns under “Penambah” are income and under “Pengurang” are deductions — add, remove or rename columns there and the payslip follows. Take home pay = total Penambah − total Pengurang."],["• Bank / Account No / Account Name are printed under “Ditransfer ke” on the payslip (optional)."],["• Choose the month and pay date in the HRM when uploading. Uploading the same month again replaces those payslips (marked revised)."],["• Each payslip PDF is protected with the employee's date of birth (DDMMYYYY). Employees without a date of birth on their profile are skipped."],
+      const ac = off + items.length + 1, cell = X.utils.encode_cell({r:R0, c:ac}); if(row[ac]) ws[cell] = {t:"s", v:String(row[ac])}; }); ws["!cols"] = head.map(h => ({wch:Math.max(12, h.length + 3)})); X.utils.book_append_sheet(wb, ws, "Payroll");
+    const help = X.utils.aoa_to_sheet([["How to fill the payroll sheet"],[""],["• One row per employee. Employee ID must match the HRM (it's pre-filled for all active employees)."],["• Amounts in rupiah without “Rp” or dots, e.g. 10500000 (decimals with a point: 2101595.15). Leave empty or 0 for none."],["• Payslip No is optional — leave it empty to number automatically (e.g. 106/" + c.prefix + "/VII/2026)."],["• Division and Status are pre-filled from the employee's profile (Status = contract type, e.g. PKWT); change them if this payslip needs something else, or clear them to use the profile."],["• Columns under “Penambah” are income and under “Pengurang” are deductions — add, remove or rename columns there and the payslip follows. Take home pay = total Penambah − total Pengurang."],["• Bank / Account No / Account Name are printed under “Ditransfer ke” on the payslip (optional)."],["• Choose the month and pay date in the HRM when uploading. Uploading the same month again replaces those payslips (marked revised)."],["• Each payslip PDF is protected with the employee's date of birth (DDMMYYYY). Employees without a date of birth on their profile are skipped."],
       ["• The PT (info) column is for reference only and is ignored when you upload."],
       ["• BPJS columns are filled from Iuran BPJS (HRD) and the Bank columns from Rekening Karyawan (Finance). “BPJS … All” is a formula: staff + company. Change a number here only for this month — the next template uses the HRM data again."],
       ["• Overtime is filled in by Finance by hand (the HRM doesn't calculate overtime)."],
       ["• Uploading for a month: the month in cell B1 is used (you can still change it before publishing)."]]);
     help["!cols"] = [{wch:120}]; X.utils.book_append_sheet(wb, help, "How to use");
     await download(`ONEderland_Payroll_${ym}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"}));
-    toast(`Salary sheet for ${periodLabel(ym)} — ${list.length} employee${list.length === 1 ? "" : "s"}.`); }
+    toast(`Payroll sheet for ${periodLabel(ym)} — ${list.length} employee${list.length === 1 ? "" : "s"}.`); }
   catch(e){ toast("The template couldn't be created."); }
 }
 // amounts: numbers as-is; text in Indonesian (8.000.000 / 2.101.595,15) or English (8,000,000 / 2101595.15) style
@@ -4354,7 +4354,7 @@ async function readPayFile(file){
   try { const X = await loadXLSX(), wb = X.read(await file.arrayBuffer(), {type:"array"});
     const name = wb.SheetNames.find(n => /salar|gaji|payroll/i.test(n)) || wb.SheetNames[0];
     const rows = X.utils.sheet_to_json(wb.Sheets[name], {header:1, raw:true, defval:""});
-    const m0 = rows.slice(0, 3).find(r => /salary month/i.test(String(r[0] || "")));
+    const m0 = rows.slice(0, 3).find(r => /(salary|payroll) month/i.test(String(r[0] || "")));   // 4.42.1: "Payroll month" (older files: "Salary month")
     const per = m0 && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m0[1]).trim()) ? String(m0[1]).trim() : payMonth();
     S.ui.payParse = {file:file.name, rows, period:per, payDate:""}; render();
     const R0 = buildPay(S.ui.payParse); if(R0.problems.length) logUpload("payruns", {kind:"check", file:file.name, period:per, ok:R0.items.length, failed:R0.problems.length, items:R0.problems.map(pr => ({name:pr.split(":")[0].replace(/^No employee matches.*/, "—"), error:pr}))}); }
@@ -4404,14 +4404,14 @@ function buildPay(P){
 function payUploadPanel(){
   const P = S.ui.payParse, close = `<button class="ib plain" type="button" data-act="pay-upclose" aria-label="Close">${ic("x")}</button>`;
   if(!P || P.error) return `<section class="card"><div class="card-h"><span class="tile c5">${ic("upload")}</span><h2>Upload payroll — ${esc(periodLabel(payMonth()))}</h2>${close}</div><div class="card-b stack">
-    <label class="drop" id="pay-drop"><input type="file" id="pay-file" accept=".xlsx,.xls,.csv"><span class="tile c1">${ic("upload")}</span><b>Drop the filled salary template here or click to choose</b><span class="small muted">One row per employee with the income and deduction amounts.</span></label>
+    <label class="drop" id="pay-drop"><input type="file" id="pay-file" accept=".xlsx,.xls,.csv"><span class="tile c1">${ic("upload")}</span><b>Drop the filled payroll template here or click to choose</b><span class="small muted">One row per employee with the income and deduction amounts.</span></label>
     ${P?.error ? `<ul class="errs"><li>${esc(P.error)}</li></ul>` : ""}</div></section>`;
   if(P.loading) return `<section class="card"><div class="empty"><b>Reading ${esc(P.file)}…</b></div></section>`;
   const R = buildPay(P), tot = R.items.reduce((s, x) => s + x.takeHome, 0), revised = R.items.filter(x => x.revised).length;
   const miss = S.ui.payMissing || {};
   return `<section class="card"><div class="card-h"><span class="tile c5">${ic("doc")}</span><h2>${esc(P.file)}<br><span class="small muted" style="font-family:var(--f-body);font-weight:500">${R.items.length} payslip(s) ready</span></h2>${close}</div>
     <div class="card-b stack">
-      <div class="fields"><label class="f"><span>Salary month</span><input type="month" id="pay-month" value="${esc(P.period)}"></label><label class="f"><span>Pay date</span><input type="date" id="pay-date" value="${esc(P.payDate || `${P.period}-28`)}"></label></div>
+      <div class="fields"><label class="f"><span>Payroll month</span><input type="month" id="pay-month" value="${esc(P.period)}"></label><label class="f"><span>Pay date</span><input type="date" id="pay-date" value="${esc(P.payDate || `${P.period}-28`)}"></label></div>
       <div class="grid kpis k4">${kpi("Employees", R.items.length, esc(periodLabel(P.period)))}${kpi("Total take home", rpk(tot), "to be paid")}${kpi("Replaces", revised, revised ? "already published — will be marked revised" : "new month", revised ? "warn" : "")}${kpi("Problems", R.problems.length, R.problems.length ? "fix and upload again" : "none", R.problems.length ? "warn" : "")}</div>
       ${R.problems.length ? `<ul class="errs">${R.problems.slice(0,10).map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
       ${R.warn.length ? `<div class="note warn">${ic("alert")}<div>${R.warn.slice(0,8).map(esc).join("<br>")}</div></div>` : ""}
