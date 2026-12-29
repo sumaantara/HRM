@@ -401,6 +401,16 @@
       id: segs(path).pop(), path,
       async get() { try { return snapOf(path, await fetchDoc(path)); } catch (e) { throw mapErr(e); } },
       async set(data) {
+        // notifications are readable only by their recipient (0016): a new one for someone else is inserted without reading it back
+        if (path.startsWith("notifs/")) {
+          const ins = await sb.from("docs").insert({ path, data: clone(data) });
+          if (!ins.error) return;
+          if (ins.error.code !== "23505") throw mapErr(ins.error);   // already exists → update (mark as read)
+          const { data: row, error } = await sb.from("docs").update({ data: clone(data) }).eq("path", path).select("path,col,data,version").maybeSingle();
+          if (error) throw mapErr(error);
+          if (row) applyRow(row);
+          return;
+        }
         const { data: row, error } = await sb.from("docs").upsert({ path, data: clone(data) }, { onConflict: "path" }).select("path,col,data,version").maybeSingle();
         if (error) throw mapErr(error);
         if (row) applyRow(row);
