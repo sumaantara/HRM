@@ -433,7 +433,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.34.0", SCHEMA = 2;
+const APP_VERSION = "4.35.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1941,7 +1941,7 @@ const AP_DECISIONS = {
   final:["Pass — confirm as staff","Pass with a development plan","Not pass — end employment at the end of probation"],
   midterm:["Recommend salary increase","No increase — keep developing","No increase — performance improvement plan (PIP)"],
   monitor:["Recommend salary increase","No increase","Extend the monitoring"],
-  renewal:["Renew contract","Renew with conditions (PIP)","Convert to permanent (PKWTT)","Do not renew"],
+  renewal:["Renew contract","Renew with conditions (PIP)","Convert to permanent (PKWTT)","Do not renew","Do not renew — employee doesn't want to continue"],
   custom:["Exceeds expectations","Meets expectations","Needs improvement — development plan","Unsatisfactory — PIP"]};
 /* decisions of the probation form (4.26): derived from the answers in each stage */
 const AP_DEC2 = {initial:["Objectives agreed"], mid:["On track","Needs attention"], final:["Confirm appointment","Extend probation","Do not confirm — end employment"]};
@@ -2062,7 +2062,7 @@ function apStepper(a){
   return `<ol class="ap-steps">${labels.map((l, k) => `<li class="${a.status === "cancelled" ? "" : k < i ? "done" : k === i ? "now" : ""}"><span>${k < i ? ic("check") : k + 1}</span>${l}</li>`).join("")}</ol>`;
 }
 function apRow(a, opt = {}){
-  const sc = a.overall ? `<b>${Number(a.overall).toFixed(2)}</b> <span class="small muted">${esc(a.band || "")}</span>` : `<span class="muted">—</span>`;
+  const sc = a.rrPct != null ? `<b>${a.rrPct}%</b> <span class="small muted">${esc(a.rrBand || "")}${a.rrT2 != null ? ` · T2 ${a.rrT2}/100` : ""}</span>` : a.overall ? `<b>${Number(a.overall).toFixed(2)}</b> <span class="small muted">${esc(a.band || "")}</span>` : `<span class="muted">—</span>`;
   return `<tr class="click" data-act="ap-open" data-id="${esc(a.id)}">${opt.emp !== false ? `<td class="wide">${who(a.empId, emp(a.empId)?.position || "")}</td>` : ""}
     <td data-l="Review"><b style="font-weight:600">${esc(apTitle(a))}</b>${a.kind !== "probation" ? `<span class="small muted" style="display:block">${esc(a.cycle || "")}</span>` : ""}</td>
     <td data-l="Due" class="nw">${fmt(a.due)}</td>${opt.reviewer !== false ? `<td data-l="Reviewer">${a.reviewerId ? esc(nm(a.reviewerId)) : `<span class="pill p-rejected">No reviewer</span>`}</td>` : ""}
@@ -2139,6 +2139,167 @@ function apProbForm(a, k, ro, pick){
     ${v("extend", "") === "yes" ? `${area("extendReason", "Reasons for the extension, areas to improve and how they will be monitored", "", 3)}<div class="fields"><label class="f"><span>Length of extension</span><input type="text" name="extendLength" ${ro} placeholder="e.g. 1 month" value="${esc(v("extendLength", ""))}"></label>${date("newEndDate", "New probation completion date")}</div>` : ""}${sess}`;
 }
 /* review form (modal) */
+/* ---------- Retain vs Replace report (4.35) — salary increase, monitoring and contract renewal reviews ----------
+   Filled by the supervisor: T1 scorecard (1–4 per item → % → RETAIN / ROLE ADJUSTMENT / REPLACE), T2 behaviour evaluation
+   (1–5 per item, out of 100), T3 productivity per month (automatic: leave + attendance), role reports T4 / T4.2 / T5 / T6 / T7
+   per month with evidence links (chosen per division in Settings → Review templates, adjustable per review).
+   Period: salary review = the 11 months before it (from the contract start), renewal = contract start → review,
+   monitoring = the monitoring months. Values: appraisal.rrv (flat map), appraisal.rrRole (chosen role reports).
+   Renewal: the supervisor first records whether the employee wants to continue; "No" → offboarding preparation, no report. */
+const RR_T1 = [
+  ["A", "Role ownership & accountability", [["a1","Takes ownership without being asked"],["a2","Proactively solves problems"],["a3","Understands role boundaries clearly"],["a4","Escalates appropriately"],["a5","Initiative & eagerness to take a new role"]]],
+  ["B", "Execution & reliability", [["b1","Meets deadlines consistently"],["b2","Minimal follow-up required"],["b3","Delivers under pressure"],["b4","Follows the standard operational procedure"],["b5","Maintains documentation discipline"],["b6","Good time management & managing multiple tasks"]]],
+  ["C", "Leadership & team impact", [["c1","Coaches instead of shielding"],["c2","Gives honest performance feedback"],["c3","Delegates with control"],["c4","No communication gaps within the team"],["c5","Team performance improves"]]],
+  ["D", "Mindset & professional maturity", [["d1","Focused on priorities, not gossip"],["d2","Accepts feedback without defensiveness"],["d3","Aligns with company interest"],["d4","Demonstrates a growth mindset"],["d5","Maintains positivity during work"]]],
+  ["E", "SOP & rule compliance", [["e1","Compliance with attendance criteria (WFH, sick leave, unpaid, standard check-in and out, etc.)"],["e2","No issues escalated to HR or management"],["e3","Follows and applies the SOP in his/her division"],["e4","No warning letters received from management (SP / Teguran)"]]]];
+const rrT1Band = p => p >= 75 ? ["RETAIN & DEVELOP", "p-approved"] : p >= 50 ? ["ROLE ADJUSTMENT / FINAL WARNING", "p-pending"] : ["REPLACE", "p-rejected"];
+const RR_T2 = [
+  ["Functional skills", 50, [["Quality of work", 15, [["q1","Accuracy, neatness and timeliness of work",1],["q2","Adherence to duties and procedures in the job description and work instructions",1],["q3","Synchronization with organization / functional goals",1]]],
+    ["Work habits", 20, [["w1","Punctuality to the workplace",1],["w2","Attendance",1],["w3","Stays busy, looks for things to do, takes initiative at the workplace",1],["w4","Submits reports on time and meets deadlines",1]]],
+    ["Job knowledge", 15, [["k1","Skill and ability to perform the job satisfactorily",1],["k2","Shows interest in learning and improving",1],["k3","Problem-solving ability",1]]]]],
+  ["Interpersonal skills", 25, [["Interpersonal relations / behaviour", 25, [["i1","Responds and contributes to team efforts",1],["i2","Responds positively to suggestions, instructions and criticism",1],["i3","Keeps the supervisor informed of all details",1],["i4","Adapts well to changing circumstances",1],["i5","Seeks feedback to improve",1]]]]],
+  ["Leadership skills", 25, [["Leadership", 25, [["l1","Aspires to climb the ladder, accepts challenges, new responsibilities and roles (out of 10)",2],["l2","Innovative thinking — contribution to the organization and functions, and personal growth (out of 10)",2],["l3","Work motivation (out of 5)",1]]]]]];
+const RR_T2_SCALE = [[5,"Outstanding"],[4,"Exceeds requirements"],[3,"Meets requirements"],[2,"Needs improvement"],[1,"Unsatisfactory"]];
+const RR_PROGRESS = ["Employee performance and learning is unsatisfactory and is failing to improve at a satisfactory rate", "Employee performance and learning is acceptable and is improving at a satisfactory rate", "Employee has successfully demonstrated outstanding overall performance"];
+const RR_SM = ["Like","Share","Comment","Save","Profile visit","Follow"].map(m => [m, "n"]);
+const RR_ROLE = {
+  t4: {name:"Sales report", who:"Staff with sales (T4)", cols:[["ind","Individual sales","n"],["team","Team sales","n"]]},
+  t42:{name:"Non-sales team report", who:"Administration roles with minimum sales — CS, MA, CSPT, after sales, full-time teacher, … (T4.2)", cols:[["leads","Total leads serviced","n"],["c1","Conversion to 1st stage (IDR/AUD)","n"],["c2","Conversion to 2nd stage (IDR/AUD) — if any","n"],["ref","Referral to other division (IDR/AUD)","n"],["resp","Average lead / client response time","t"],["sop","Client SOP compliance (%)","r"],["rev","Client review","t"],["ic","Individual clients","n"],["tc","Total clients","n"],["notes","Notes","t"]]},
+  t5: {name:"Project & monthly work progress", who:"SnG, Finance & HR (T5)", cols:[["proj","Projects","t"],["work","Monthly work progress — type of work","t"],["done","Complete (Y/N)","yn"],["notes","Notes","t"],["ind","Total individual design / website tasks","n"],["team","Total team design / website tasks","n"]]},
+  t6: {name:"Social media progress", who:"Digital marketing — social media campaigns (T6)", groups:["Instagram (ID)","Instagram (AU)","Facebook (ID)","Facebook (AU)","TikTok (ID)","TikTok (AU)","YouTube (ID)","YouTube (AU)"].map(g => [g, RR_SM])},
+  t7: {name:"Website & ads progress", who:"Digital marketing — website & advertorial campaigns (T7)", projects:true, groups:[
+    ["Website", [["Article uploaded","n"],["New landing page","n"],["Content engagement / CTR","r"],["SEO / GEO / keyword performance","r"],["Organic lead","n"],["Lead conversion to 1st stage","n"],["Lead conversion to 2nd stage (if any)","n"],["MQL from organic","n"],["Revenue from organic","n"],["ROI","r"]]],
+    ["Google ads", [["Paid lead","n"],["Lead conversion to 1st stage","n"],["Lead conversion to 2nd stage (if any)","n"],["MQL from Google ads","n"],["Google ads cost","n"],["Revenue from ads","n"],["ROI","r"]]],
+    ["Meta ads", [["Paid lead","n"],["Lead conversion to 1st stage","n"],["Lead conversion to 2nd stage (if any)","n"],["MQL from Meta ads","n"],["Meta ads cost","n"],["Revenue from ads","n"],["ROI","r"]]]]}};
+const RR_KINDS = ["midterm","monitor","renewal"];
+const apRR = a => !!a && RR_KINDS.includes(a.kind) && !(a.scores && Object.keys(a.scores).length && !a.rrv);
+const rrKey = s => String(s || "").replace(/[^A-Za-z0-9]+/g, "_");
+const rrPurpose = a => a.kind === "renewal" ? "Contract renewal" : a.kind === "monitor" ? "Salary review — monitoring follow-up" : "Salary increase";
+function rrMonths(a){
+  const e = emp(a.empId) || {}, c = e.contract || {}, due = a.due || today(); let from, to = due.slice(0, 7);
+  if(a.kind === "midterm"){ from = addMonths(due, -11).slice(0, 7); to = addMonths(due, -1).slice(0, 7); const cs = (c.start || "").slice(0, 7); if(cs && from < cs) from = cs; }
+  else if(a.kind === "monitor") from = String(apOf(a.parent)?.closedAt || a.createdAt || due).slice(0, 7);
+  else from = (c.start || e.joinDate || due).slice(0, 7);
+  if(from > to) from = to;
+  const out = []; for(let m = from; m <= to && out.length < 24; m = addMonths(m + "-01", 1).slice(0, 7)) out.push(m);
+  return out;
+}
+const rrMon = ym => `${MONL[Number(ym.slice(5, 7)) - 1].slice(0, 3)} ${ym.slice(2, 4)}`;
+const hm = m => m ? `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, "0")}` : "0:00";
+/* T3 — productivity per month from the leave requests and the attendance files */
+function rrProd(a){
+  const e = emp(a.empId); if(!e) return [];
+  const brkStd = Number(schedFor(e).breakMin ?? 60) || 0;
+  return rrMonths(a).map(ym => { const x = computeAtt(e, ym), lv = x.lv || leaveMonth(e, ym);
+    const excess = (x.days || []).reduce((s, d) => s + (d.brk != null && d.work ? Math.max(0, Number(d.brk) - brkStd) : 0), 0);
+    return {ym, data:x.hasData, sick:lv.sick || 0, leave:lv.total || 0, unpaid:lv.unpaid || 0, wfh:x.wfh || 0, untaken:x.untaken || 0, work:x.mins || 0, ot:x.ot || 0, excess, total:Math.max(0, (x.mins || 0) + (x.untaken || 0) - excess)}; });
+}
+const rrDefaultRoles = e => { const m = (cfg().rrMap || {})[rrKey(divOf(e))] || {}; return Object.keys(RR_ROLE).filter(t => m[t]); };
+const rrRoles = (a, k) => Object.keys(RR_ROLE).filter(t => { const d = (a.rrRole || rrDefaultRoles(emp(a.empId) || {})).includes(t); return k ? !!dv(k, "rr:" + t, d) : d; });
+const rrVal = (a, k, key) => k ? dv(k, "rv:" + key, a.rrv?.[key] ?? "") : (a.rrv?.[key] ?? "");
+function rrCalc(a, k){
+  const v = key => rrVal(a, k, key);
+  const t1 = RR_T1.flatMap(([, , it]) => it.map(([id]) => Number(v("t1:" + id)) || 0)), t1n = t1.filter(Boolean).length, t1s = t1.reduce((s, n) => s + n, 0);
+  const t1pct = t1n === t1.length ? Math.round(t1s / (t1.length * 4) * 1000) / 10 : null;
+  let t2 = 0, t2all = true; const t2sub = {};
+  for(const [, , subs] of RR_T2) for(const [sl, , it] of subs){ let s = 0; for(const [id, , w] of it){ const n = Number(v("t2:" + id)) || 0; if(!n) t2all = false; s += n * w; } t2sub[sl] = s; t2 += s; }
+  return {t1s, t1max:t1.length * 4, t1n, t1all:t1n === t1.length, t1pct, band:t1pct != null ? rrT1Band(t1pct) : null, t2, t2all, t2sub};
+}
+function rrSummary(a, k){
+  const c = rrCalc(a, k);
+  return `<div class="kv ap-kv"><div><span>Scorecard (T1)</span>${c.t1all ? `<b>${c.t1pct}%</b> (${c.t1s}/${c.t1max}) <span class="pill ${c.band[1]}">${c.band[0]}</span>` : `${c.t1n} of ${c.t1max / 4} scored`}</div>
+    <div><span>Behaviour (T2)</span>${c.t2all ? `<b>${c.t2}</b> / 100` : "not complete"}</div><div><span>Period</span>${(m => m.length ? `${rrMon(m[0])} – ${rrMon(m[m.length - 1])} (${m.length} months)` : "—")(rrMonths(a))}</div></div>`;
+}
+const rrSum = (vals, type) => { const n = vals.map(x => Number(String(x).replace(",", "."))).filter(x => !isNaN(x) && String(x) !== ""); if(!n.length) return ""; const s = n.reduce((p, q) => p + q, 0); return type === "r" ? Math.round(s / n.length * 100) / 100 : Math.round(s * 100) / 100; };
+/* recommendation, renewal length and the 1:1 session (end of every Retain vs Replace review) */
+function rrSession(a, k, ro){
+  const v = (n, d) => dv(k, n, a[n] ?? d), dec = AP_DECISIONS[apKey(a)] || [], leave = a.kind === "renewal" && dv(k, "rv:intent", a.rrv?.intent || "") === "leave";
+  const d0 = leave ? "Do not renew — employee doesn't want to continue" : "";
+  return `<div class="fields"><label class="f"><span>Recommendation</span><select name="decision" ${ro}><option value="">— choose —</option>${dec.map(d => `<option ${v("decision", d0) === d ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></label>
+      ${a.kind === "renewal" && !leave ? `<label class="f"><span>Renewal length</span><select name="renewMonths" ${ro}>${["","6","12","24"].map(m => `<option value="${m}" ${String(v("renewMonths", "")) === m ? "selected" : ""}>${m ? m + " months" : "—"}</option>`).join("")}</select></label>` : ""}
+      <label class="f"><span>Session date</span><input type="date" name="sessionDate" ${ro} value="${esc(v("sessionDate", ""))}"><small>The 1:1 meeting where you go through this with ${esc(first(a.empId))}.</small></label></div>
+    <label class="f"><span>Session notes</span><textarea name="sessionNotes" ${ro} placeholder="What was discussed and agreed in the meeting">${esc(v("sessionNotes", ""))}</textarea></label>`;
+}
+function apRRForm(a, k, ro){
+  const e = emp(a.empId) || {}, months = rrMonths(a), v = key => rrVal(a, k, key), c = rrCalc(a, k);
+  const intent = a.kind === "renewal" ? dv(k, "rv:intent", a.rrv?.intent || "") : "continue";
+  const radios = (key, n) => `<div class="score" role="radiogroup">${Array.from({length:n}, (_, i) => i + 1).map(s => `<label title="${n === 5 ? RR_T2_SCALE[5 - s][1] : s}"><input type="radio" name="rv:${key}" value="${s}" ${Number(v(key)) === s ? "checked" : ""} ${ro}><span>${s}</span></label>`).join("")}</div>`;
+  const cell = (key, type) => type === "yn" ? `<select name="rv:${key}" ${ro}><option value=""></option>${["Y","N"].map(o => `<option ${v(key) === o ? "selected" : ""}>${o}</option>`).join("")}</select>`
+    : `<input type="text" ${type === "t" ? "" : `inputmode="decimal"`} name="rv:${key}" value="${esc(v(key))}" ${ro} style="min-width:${type === "t" ? 120 : 70}px">`;
+  const intentBox = a.kind === "renewal" ? `<div class="card" style="border-color:var(--pri)"><div class="card-b stack"><b>Contract renewal session (about 6 months before the contract ends${e.contract?.end ? ` on ${fmt(e.contract.end)}` : ""})</b>
+      <p class="small muted" style="margin:0">Ask ${esc(first(a.empId))} whether they want to continue with a new contract.</p>
+      <div class="row" style="gap:18px">${[["continue","Wants to continue","Fill in the Retain vs Replace report below."],["leave","Doesn't want to continue","No report needed — HR is told to prepare the offboarding."]].map(([val, l, h]) => `<label class="chk"><input type="radio" name="rv:intent" value="${val}" data-rerender="1" ${intent === val ? "checked" : ""} ${ro}><span><b>${l}</b><br><span class="small muted">${h}</span></span></label>`).join("")}</div></div></div>` : "";
+  if(a.kind === "renewal" && intent !== "continue") return intentBox + (intent === "leave" ? `<div class="note warn">${ic("info")}<div>${esc(first(a.empId))} doesn't want to continue. When you share this review, HRD is notified to prepare the offboarding (handover, exit checklist, final pay) before ${e.contract?.end ? fmt(e.contract.end) : "the contract ends"}.</div></div>${rrSession(a, k, ro)}` : "");
+  const roles = rrRoles(a, k);
+  const t1 = RR_T1.map(([L, title, it]) => `<tr class="grp"><td colspan="2"><b>${L}. ${esc(title)}</b></td></tr>${it.map(([id, l]) => `<tr><td>${esc(l)}</td><td>${radios("t1:" + id, 4)}</td></tr>`).join("")}`).join("");
+  const t2 = RR_T2.map(([g, max, subs]) => `<tr class="grp"><td colspan="2"><b>${esc(g)}</b> <span class="small muted">max ${max}</span></td></tr>${subs.map(([sl, sm, it]) => `<tr><td colspan="2" class="small"><b>${esc(sl)}</b> <span class="muted">(out of ${sm}) · ${c.t2sub[sl]}</span></td></tr>${it.map(([id, l, w]) => `<tr><td>${esc(l)}${w > 1 ? ` <span class="tag">×${w}</span>` : ""}</td><td>${radios("t2:" + id, 5)}</td></tr>`).join("")}`).join("")}`).join("");
+  const prod = rrProd(a);
+  const t3 = `<div class="tw"><table class="t rr"><thead><tr><th>Month</th><th class="r">Sick</th><th class="r">Leave</th><th class="r">Unpaid</th><th class="r">WFH</th><th class="r">Untaken break</th><th class="r">Working hours</th><th class="r">Excess working hours</th><th class="r">Excess break</th><th class="r">Total working hours</th></tr></thead><tbody>
+    ${prod.map(p => `<tr><td>${rrMon(p.ym)}</td><td class="r num">${p.sick}</td><td class="r num">${p.leave}</td><td class="r num">${p.unpaid}</td><td class="r num">${p.wfh}</td>${p.data ? `<td class="r num">${hm(p.untaken)}</td><td class="r num">${hm(p.work)}</td><td class="r num">${hm(p.ot)}</td><td class="r num">${hm(p.excess)}</td><td class="r num">${hm(p.total)}</td>` : `<td colspan="5" class="small muted">no attendance file</td>`}</tr>`).join("")}
+    <tr class="grp"><td><b>Total</b></td>${["sick","leave","unpaid","wfh"].map(f => `<td class="r num"><b>${prod.reduce((s, p) => s + p[f], 0)}</b></td>`).join("")}${["untaken","work","ot","excess","total"].map(f => `<td class="r num"><b>${hm(prod.reduce((s, p) => s + p[f], 0))}</b></td>`).join("")}</tr></tbody></table></div>`;
+  const roleTbl = t => { const R = RR_ROLE[t];
+    if(R.cols) return `<div class="tw"><table class="t rr"><thead><tr><th>Month</th>${R.cols.map(([, l]) => `<th>${esc(l)}</th>`).join("")}</tr></thead><tbody>${months.map(ym => `<tr><td>${rrMon(ym)}</td>${R.cols.map(([id, , ty]) => `<td>${cell(`${t}:${ym}:${id}`, ty)}</td>`).join("")}</tr>`).join("")}
+      <tr class="grp"><td><b>Total</b></td>${R.cols.map(([id, , ty]) => `<td class="num"><b>${["n","r"].includes(ty) ? rrSum(months.map(ym => v(`${t}:${ym}:${id}`)), ty) : ""}</b></td>`).join("")}</tr></tbody></table></div>`;
+    return `<div class="tw"><table class="t rr"><thead><tr><th>Progress</th>${months.map(ym => `<th>${rrMon(ym)}</th>`).join("")}<th>Total growth</th></tr></thead><tbody>${R.groups.map(([g, ms], gi) => `<tr class="grp"><td colspan="${months.length + 2}"><b>${gi + 1}. ${esc(g)}</b></td></tr>${ms.map(([m, ty], mi) => `<tr><td>${esc(m)}${ty === "r" ? ` <span class="small muted">(avg)</span>` : ""}</td>${months.map(ym => `<td>${cell(`${t}:${gi}:${mi}:${ym}`, ty)}</td>`).join("")}<td class="num"><b>${rrSum(months.map(ym => v(`${t}:${gi}:${mi}:${ym}`)), ty)}</b></td></tr>`).join("")}`).join("")}</tbody></table></div>
+      ${R.projects ? `<div class="fields"><label class="f"><span>Projects — plans</span><textarea name="rv:${t}:plans" ${ro}>${esc(v(t + ":plans"))}</textarea></label><label class="f"><span>Projects — realisations</span><textarea name="rv:${t}:real" ${ro}>${esc(v(t + ":real"))}</textarea></label></div>` : ""}`; };
+  return `${intentBox}${rrSummary(a, k)}
+    <h3 class="sub">T1 · Retain vs Replace scorecard <span class="small muted" style="font-weight:400">score each item 1–4 · ≥75% retain & develop · 50–74% role adjustment / final warning · &lt;50% replace</span></h3>
+    <div class="tw"><table class="t rr rr-score"><tbody>${t1}</tbody></table></div>
+    <h3 class="sub">T2 · Behaviour evaluation <span class="small muted" style="font-weight:400">5 outstanding · 4 exceeds · 3 meets · 2 needs improvement · 1 unsatisfactory — total out of 100</span></h3>
+    <div class="tw"><table class="t rr rr-score"><tbody>${t2}<tr class="grp"><td><b>Total</b></td><td><b>${c.t2}</b> / 100</td></tr></tbody></table></div>
+    <div class="stack" style="gap:6px"><b class="small">Overall progress</b>${RR_PROGRESS.map((p, i) => `<label class="chk"><input type="radio" name="rv:prog" value="${i + 1}" ${String(v("prog")) === String(i + 1) ? "checked" : ""} ${ro}><span>${esc(p)}</span></label>`).join("")}</div>
+    <div class="fields"><label class="f"><span>Recommendations</span><textarea name="rv:rec" ${ro}>${esc(v("rec"))}</textarea></label><label class="f"><span>${a.kind === "monitor" ? "Performance summary during the monitoring period" : "Final comments"}</span><textarea name="rv:final" ${ro}>${esc(v("final"))}</textarea></label></div>
+    <h3 class="sub">T3 · Productivity report <span class="small muted" style="font-weight:400">from leave and attendance · excess working hours are information only, not paid overtime</span></h3>${t3}
+    <h3 class="sub">Role report <span class="small muted" style="font-weight:400">per month, with links that confirm the numbers</span></h3>
+    <div class="row" style="gap:14px;flex-wrap:wrap">${Object.entries(RR_ROLE).map(([t, R]) => `<label class="chk"><input type="checkbox" name="rr:${t}" data-rerender="1" ${roles.includes(t) ? "checked" : ""} ${ro}><span><b>${esc(R.name)}</b><br><span class="small muted">${esc(R.who)}</span></span></label>`).join("")}</div>
+    ${roles.map(t => `<div class="card"><div class="card-h"><h2>${esc(RR_ROLE[t].name)}</h2></div><div class="card-b stack">${roleTbl(t)}
+      <label class="f"><span>Evidence links (required)</span><textarea name="rv:${t}:links" ${ro} placeholder="https://… — one per line: reports, dashboards, CRM exports">${esc(v(t + ":links"))}</textarea><small>Please provide the necessary links to confirm the claims.</small></label></div></div>`).join("")}
+    ${rrSession(a, k, ro)}`;
+}
+function rrCollect(a, k, x){
+  const rv = Object.assign({}, a.rrv || {});
+  for(const [n, val] of Object.entries(S.drafts[k] || {})) if(n.startsWith("rv:")) rv[n.slice(3)] = typeof val === "string" ? val.slice(0, 2000) : val;
+  x.rrv = rv; x.rrRole = rrRoles(a, k);
+  const c = rrCalc(x); x.rrPct = c.t1pct; x.rrBand = c.band ? c.band[0] : ""; x.rrT2 = c.t2all ? c.t2 : null;
+  x.overall = null; x.band = c.band ? `${c.t1pct}% · ${c.band[0]}` : "";
+}
+function rrMissing(a, x){
+  if(a.kind === "renewal" && !x.rrv?.intent) return "Record whether the employee wants to continue the contract.";
+  if(a.kind === "renewal" && x.rrv.intent === "leave") return null;
+  const c = rrCalc(x);
+  if(!c.t1all) return "Score every item of the T1 scorecard (1–4).";
+  if(!c.t2all) return "Score every item of the T2 behaviour evaluation (1–5).";
+  if(!x.rrv.prog) return "Choose the overall progress.";
+  if(a.kind === "monitor" && !String(x.rrv.final || "").trim()) return "Write the performance summary for the monitoring period.";
+  if(!x.rrRole.length) return "Choose the role report (T4–T7) for this employee.";
+  for(const t of x.rrRole) if(!/https?:\/\/\S+/i.test(String(x.rrv[t + ":links"] || ""))) return `Add at least one evidence link for the ${RR_ROLE[t].name}.`;
+  return null;
+}
+/* PDF part of a Retain vs Replace review (inside apPdf) */
+function rrPdf(a, P){
+  const {head, para, T} = P, tbl = o => P.tbl(Object.assign({footStyles:{fillColor:[241, 243, 248], textColor:[33, 37, 52], fontStyle:"bold"}}, o)), v = key => a.rrv?.[key] ?? "", nf = x => { const n = Number(String(x).replace(",", ".")); return String(x).trim() !== "" && !isNaN(n) && Math.abs(n) >= 1000 ? n.toLocaleString("id-ID") : String(x ?? ""); }, c = rrCalc(a), months = rrMonths(a);
+  if(a.kind === "renewal") para("Renewal session", v("intent") === "leave" ? "The employee doesn't want to continue the contract — offboarding to be prepared." : "The employee wants to continue the contract.");
+  if(a.kind === "renewal" && v("intent") === "leave") return;
+  tbl({theme:"plain", styles:{font:"helvetica", fontSize:9.5, cellPadding:1.6}, columnStyles:{0:{cellWidth:52, fontStyle:"bold"}}, body:[["Evaluation purpose", T(rrPurpose(a))], ["Review period", T(months.length ? `${rrMon(months[0])} - ${rrMon(months[months.length - 1])} (${months.length} months)` : "-")], ["T1 scorecard", T(c.t1all ? `${c.t1pct}% (${c.t1s}/${c.t1max}) - ${c.band[0]}` : "not complete")], ["T2 behaviour evaluation", T(c.t2all ? `${c.t2} / 100` : "not complete")]]});
+  head("T1 · Retain vs Replace scorecard (1-4)");
+  tbl({head:[["Criteria", "Score"]], columnStyles:{1:{cellWidth:18, halign:"center"}}, body:RR_T1.flatMap(([L, t, it]) => [[{content:T(`${L}. ${t}`), colSpan:2, styles:{fontStyle:"bold", fillColor:[246, 247, 251]}}]].concat(it.map(([id, l]) => [T(l), String(v("t1:" + id) || "-")]))),
+    foot:[[{content:T(`Total ${c.t1s} / ${c.t1max}${c.t1all ? `  ·  ${c.t1pct}%  ·  ${c.band[0]}` : ""}`), colSpan:2, styles:{halign:"right", fontStyle:"bold", fillColor:[241, 243, 248], textColor:[33, 37, 52]}}]]});
+  head("T2 · Behaviour evaluation (1-5, out of 100)");
+  tbl({head:[["Criteria", "Score", "Marks"]], columnStyles:{1:{cellWidth:16, halign:"center"}, 2:{cellWidth:16, halign:"center"}}, body:RR_T2.flatMap(([g, max, subs]) => [[{content:T(`${g} (max ${max})`), colSpan:3, styles:{fontStyle:"bold", fillColor:[246, 247, 251]}}]].concat(subs.flatMap(([sl, sm, it]) => [[{content:T(`${sl} (out of ${sm}) - ${c.t2sub[sl]}`), colSpan:3, styles:{fontStyle:"italic"}}]].concat(it.map(([id, l, w]) => [T(l), String(v("t2:" + id) || "-"), String((Number(v("t2:" + id)) || 0) * w)]))))),
+    foot:[[{content:T(`Total ${c.t2} / 100`), colSpan:3, styles:{halign:"right", fontStyle:"bold", fillColor:[241, 243, 248], textColor:[33, 37, 52]}}]]});
+  para("Overall progress", RR_PROGRESS[Number(v("prog")) - 1] || "-"); para("Recommendations", v("rec")); para(a.kind === "monitor" ? "Performance summary during the monitoring period" : "Final comments", v("final"));
+  const prod = rrProd(a); head("T3 · Productivity report");
+  tbl({head:[["Month", "Sick", "Leave", "Unpaid", "WFH", "Untaken break", "Working hours", "Excess working h.", "Excess break", "Total working h."]], styles:{font:"helvetica", fontSize:7.6, cellPadding:1.4}, columnStyles:Object.fromEntries([1,2,3,4,5,6,7,8,9].map(i => [i, {halign:"right"}])),
+    body:prod.map(p => [rrMon(p.ym), p.sick, p.leave, p.unpaid, p.wfh].concat(p.data ? [hm(p.untaken), hm(p.work), hm(p.ot), hm(p.excess), hm(p.total)] : ["-", "-", "-", "-", "-"]).map(String)),
+    foot:[["Total"].concat(["sick","leave","unpaid","wfh"].map(f => String(prod.reduce((s, p) => s + p[f], 0)))).concat(["untaken","work","ot","excess","total"].map(f => hm(prod.reduce((s, p) => s + p[f], 0))))]});
+  for(const t of a.rrRole || []){ const R = RR_ROLE[t]; head(R.name);
+    if(R.cols) tbl({head:[["Month"].concat(R.cols.map(([, l]) => T(l)))], styles:{font:"helvetica", fontSize:R.cols.length > 6 ? 7 : 8.4, cellPadding:1.3}, body:months.map(ym => [rrMon(ym)].concat(R.cols.map(([id, , ty]) => T(ty === "n" ? nf(v(`${t}:${ym}:${id}`)) : v(`${t}:${ym}:${id}`))))),
+      foot:[["Total"].concat(R.cols.map(([id, , ty]) => ["n","r"].includes(ty) ? nf(rrSum(months.map(ym => v(`${t}:${ym}:${id}`)), ty)) : ""))]});
+    else { tbl({head:[["Progress"].concat(months.map(rrMon)).concat(["Total"])], styles:{font:"helvetica", fontSize:6.6, cellPadding:1}, columnStyles:{0:{cellWidth:34}},
+      body:R.groups.flatMap(([g, ms], gi) => [[{content:T(g), colSpan:months.length + 2, styles:{fontStyle:"bold", fillColor:[246, 247, 251]}}]].concat(ms.map(([m, ty], mi) => [T(m)].concat(months.map(ym => T(nf(v(`${t}:${gi}:${mi}:${ym}`))))).concat([nf(rrSum(months.map(ym => v(`${t}:${gi}:${mi}:${ym}`)), ty))]))))});
+      if(R.projects){ para("Projects - plans", v(t + ":plans")); para("Projects - realisations", v(t + ":real")); } }
+    para("Evidence links", v(t + ":links")); }
+}
 function mAppr(){
   const a = apOf(S.modal.id); if(!a) return `<div class="md-b">This review isn't available.</div>`;
   const e = emp(a.empId) || {}, k = "ap-" + a.id, can = apCanEdit(a), key = apKey(a), dec = (apV2(a) ? AP_DEC2[a.stage] : AP_DECISIONS[key]) || [];
@@ -2151,8 +2312,8 @@ function mAppr(){
   <div class="md-b stack">${apStepper(a)}
     <div class="kv ap-kv"><div><span>Position</span>${esc(e.position || "—")} · ${esc(jobOf(e))}</div><div><span>Joined</span>${fmt(e.joinDate)}${e.contract?.type ? ` · ${esc(e.contract.type)}${e.contract.end ? ` until ${fmt(e.contract.end)}` : ""}` : ""}</div>
       ${att ? `<div><span>Attendance ${a.kind === "probation" ? "since joining" : "last 6 months"}</span>${att.rate}% · ${att.present} present, ${att.late} late, <b${att.absent ? ` style="color:var(--bad)"` : ""}>${att.absent} absent</b>, ${att.leave} leave, ${att.wfh} WFH</div>` : ""}</div>
-    ${a.kind === "probation" && a.stage === "initial" && !apV2(a) ? "" : `<div class="row" style="gap:10px;align-items:center"><span class="small muted">Review template</span>${can && a.kind !== "custom" && (AP_TPLS(apType(a)).length || a.tplId) ? `<select name="tplId" data-rerender="1" style="width:auto" aria-label="Review template"><option value="">Automatic — ${esc(apTplFor(e, apType(a)).name)}</option>${AP_TPLS(apType(a)).map(t => `<option value="${esc(t.id)}" ${(tplPick !== undefined ? tplPick : a.tplId || "") === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>${a.items && tplPick !== undefined && tplPick !== (a.tplId || "") ? `<span class="small" style="color:var(--warn,#b26205)">Scores for items that are not in the new template are dropped.</span>` : ""}` : `<span class="tag">${esc(tplNow.name)}</span>`}</div>`}
-    ${apV2(a) ? apProbForm(a, k, ro, tplPick) : `${a.kind === "probation" && a.stage === "initial" ? `<h3 class="sub">Onboarding activities</h3><div class="ap-acts">${AP_ACTS.map(([id, l]) => `<div class="ap-act"><b>${esc(l)}</b><select name="act:${id}" ${ro}>${AP_ACT_ST.map(([s, sl]) => `<option value="${s}" ${dv(k, "act:" + id, a.acts?.[id]?.st || "todo") === s ? "selected" : ""}>${sl}</option>`).join("")}</select><input type="text" name="actn:${id}" ${ro} placeholder="Note (optional)" value="${esc(dv(k, "actn:" + id, a.acts?.[id]?.note || ""))}"></div>`).join("")}</div>
+    ${(a.kind === "probation" && a.stage === "initial" && !apV2(a)) || apRR(a) ? "" : `<div class="row" style="gap:10px;align-items:center"><span class="small muted">Review template</span>${can && a.kind !== "custom" && (AP_TPLS(apType(a)).length || a.tplId) ? `<select name="tplId" data-rerender="1" style="width:auto" aria-label="Review template"><option value="">Automatic — ${esc(apTplFor(e, apType(a)).name)}</option>${AP_TPLS(apType(a)).map(t => `<option value="${esc(t.id)}" ${(tplPick !== undefined ? tplPick : a.tplId || "") === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>${a.items && tplPick !== undefined && tplPick !== (a.tplId || "") ? `<span class="small" style="color:var(--warn,#b26205)">Scores for items that are not in the new template are dropped.</span>` : ""}` : `<span class="tag">${esc(tplNow.name)}</span>`}</div>`}
+    ${apRR(a) ? apRRForm(a, k, ro) : apV2(a) ? apProbForm(a, k, ro, tplPick) : `${a.kind === "probation" && a.stage === "initial" ? `<h3 class="sub">Onboarding activities</h3><div class="ap-acts">${AP_ACTS.map(([id, l]) => `<div class="ap-act"><b>${esc(l)}</b><select name="act:${id}" ${ro}>${AP_ACT_ST.map(([s, sl]) => `<option value="${s}" ${dv(k, "act:" + id, a.acts?.[id]?.st || "todo") === s ? "selected" : ""}>${sl}</option>`).join("")}</select><input type="text" name="actn:${id}" ${ro} placeholder="Note (optional)" value="${esc(dv(k, "actn:" + id, a.acts?.[id]?.note || ""))}"></div>`).join("")}</div>
       ${txt("objectives", "Probation objectives (what success looks like by the final review)", "e.g. Handle 15 client cases independently by week 8; learn the CRM and visa SOP.", "These objectives are shown again in the Mid and Final reviews.")}`
     : `${init?.objectives ? `<div class="note">${ic("info")}<div><b>Probation objectives agreed at the start:</b><br>${esc(init.objectives).replace(/\n/g, "<br>")}</div></div>` : ""}
       <h3 class="sub">${a.kind === "probation" ? "Competencies" : "KPI scorecard"} <span class="small muted" style="font-weight:400">1 = ${AP_SCALE[0][1]} · 3 = ${AP_SCALE[2][1]} · 5 = ${AP_SCALE[4][1]}</span></h3>
@@ -2211,7 +2372,7 @@ async function apPdf(id){
   y += 15; d.setDrawColor(...acc); d.setLineWidth(.8); d.line(M, y, W - M, y); y += 9;
   d.setFont("helvetica", "bold"); d.setFontSize(16); d.setTextColor(...ink); d.text(T(apTitle(a)), M, y); y += 6;
   d.setFont("helvetica", "normal"); d.setFontSize(9.5); d.setTextColor(...mute);
-  d.text(T(`Status: ${(AP_STATUS[a.status] || [a.status])[0]}  ·  Due ${fmt(a.due)}${a.sessionDate ? `  ·  Session ${fmt(a.sessionDate)}` : ""}${!(a.kind === "probation" && a.stage === "initial") ? `  ·  Template: ${a.tplName || (a.items ? "Standard" : apTplOf(a).name)}` : ""}`), M, y); y += 5;
+  d.text(T(`Status: ${(AP_STATUS[a.status] || [a.status])[0]}  ·  Due ${fmt(a.due)}${a.sessionDate ? `  ·  Session ${fmt(a.sessionDate)}` : ""}${!(a.kind === "probation" && a.stage === "initial") && !apRR(a) ? `  ·  Template: ${a.tplName || (a.items ? "Standard" : apTplOf(a).name)}` : ""}`), M, y); y += 5;
   const tbl = (o) => { d.autoTable(Object.assign({startY:y, margin:{left:M, right:M}, theme:"grid", styles:{font:"helvetica", fontSize:9, cellPadding:2.2, textColor:ink, lineColor:line, lineWidth:.2, valign:"top"},
     headStyles:{fillColor:[241, 243, 248], textColor:ink, fontStyle:"bold"}}, o)); y = d.lastAutoTable.finalY + 6; };
   const head = t => { if(y > 265){ d.addPage(); y = M; } d.setFont("helvetica", "bold"); d.setFontSize(11); d.setTextColor(...acc); d.text(T(t), M, y); y += 2.5; };
@@ -2224,6 +2385,7 @@ async function apPdf(id){
   if(a.kind === "probation" && a.stage === "initial"){
     head("Onboarding activities"); tbl({head:[["Activity", "Status", "Note"]], columnStyles:{1:{cellWidth:30}}, body:AP_ACTS.map(([k, l]) => [T(l), T((AP_ACT_ST.find(x => x[0] === (a.acts?.[k]?.st || "todo")) || [, ""])[1]), T(a.acts?.[k]?.note || "")])});
     para("Probation objectives", a.objectives);
+  } else if(apRR(a)){ rrPdf(a, {tbl, head, para, T});
   } else {
     if(init?.objectives) para("Probation objectives agreed at the start", init.objectives);
     const items = apItems(a), score = apScore(items, a.scores || {}), band = apBand(score);
@@ -2271,6 +2433,8 @@ function apTplSettings(ro){
     ${ro ? "" : `<div class="row" style="gap:6px">${std ? "" : `<button class="btn sm" type="button" data-act="aptpl-edit" data-id="${esc(t.id)}">${ic("edit")}Edit</button>`}<button class="btn sm" type="button" data-act="aptpl-new" data-id="${esc(t.id)}" data-v="${type}">${ic("plus")}Copy</button>${std ? "" : `<button class="btn sm link" type="button" data-act="aptpl-del" data-id="${esc(t.id)}">${S.ui.aptplDel === t.id ? "Tap again to delete" : "Delete"}</button>`}</div>`}</div>`;
   return `<div class="card-b"><p class="muted" style="margin:0">One template per type and per division or role. The automatic reviews use the template of their type that fits the employee best — division <b>and</b> job level first, then division, then job level — or <b>Standard</b> if none fits; the reviewer can pick another one before sharing. A probation template covers the whole group <b>Initial → Mid → Final</b>. Once a review is started it keeps its own copy, so editing a template only changes reviews that haven't started.</p></div>
     ${AP_TYPES.map(([type, label, hint]) => `<div class="card-h" style="border-top:1px solid var(--line)"><span class="tile ${type === "probation" ? "c3" : type === "other" ? "c5" : "c4"}">${ic(type === "probation" ? "user" : type === "other" ? "star" : type === "salary" ? "chart" : "doc")}</span><h2>${label}</h2><span class="small muted">${hint}</span></div>
+      ${type === "salary" ? `<div class="card-b stack" style="padding-bottom:0"><b>Retain vs Replace report — role report per division</b><p class="small muted" style="margin:0">Salary increase, monitoring and contract renewal reviews use the Retain vs Replace report (T1 scorecard, T2 behaviour, T3 productivity from the system). Tick which role report (T4–T7) each division fills in; the supervisor can still change it in the review.</p>
+        <div class="tw"><table class="t"><thead><tr><th>Division</th>${Object.values(RR_ROLE).map(R => `<th title="${esc(R.who)}">${esc(R.name)}</th>`).join("")}</tr></thead><tbody>${(cfg().divisions || []).map(dvn => `<tr><td class="wide">${esc(dvn)}</td>${Object.keys(RR_ROLE).map(t => `<td><input type="checkbox" data-cfg="rrMap.${rrKey(dvn)}.${t}" ${(cfg().rrMap || {})[rrKey(dvn)]?.[t] ? "checked" : ""} ${ro ? "disabled" : ""} aria-label="${esc(dvn)} — ${esc(RR_ROLE[t].name)}"></td>`).join("")}</tr>`).join("") || `<tr><td colspan="6" class="muted">Add divisions in Settings → Organization first.</td></tr>`}</tbody></table></div></div>` : ""}
       ${type === "probation" ? `<div class="card-b row" style="gap:12px;flex-wrap:wrap;padding-bottom:0">${Object.entries(AP_STAGE).map(([k, l]) => `<label class="f" style="max-width:170px"><span>${l} review: day</span><input type="number" min="1" max="365" data-cfg="probDays.${k}" value="${probDays()[k]}" ${ro ? "disabled" : ""}><small>after the join date</small></label>`).join("")}</div>` : ""}
       <div class="list">${AP_STDS[type] ? card(AP_STDS[type], true, type) : ""}${AP_TPLS(type).map(t => card(t, false, type)).join("") || (type === "other" ? `<div class="empty">No review types yet — e.g. “Annual review”, “Quarterly check-in”, “Project review”.</div>` : "")}</div>
       ${ro ? "" : `<div class="card-b"><button class="btn sm" type="button" data-act="aptpl-new" data-id="" data-v="${type}">${ic("plus")}New ${type === "other" ? "review type" : "template"}</button></div>`}`).join("")}`;
@@ -2447,6 +2611,10 @@ function apMissing2(a, x){
 function apCollect(a){
   const k = "ap-" + a.id, g = (n, d) => dv(k, n, a[n] ?? d), pick = S.drafts[k]?.tplId, x = clone(a), items = apItems(a, pick);
   if(apV2(a)) return apCollect2(a, k, pick, x);
+  if(apRR(a)){ rrCollect(a, k, x);
+    x.decision = g("decision", a.kind === "renewal" && x.rrv.intent === "leave" ? "Do not renew — employee doesn't want to continue" : ""); x.sessionDate = g("sessionDate", ""); x.sessionNotes = String(g("sessionNotes", "")).trim().slice(0, 3000);
+    if(a.kind === "renewal") x.renewMonths = g("renewMonths", "") ? Number(g("renewMonths", "")) : null;
+    x.updatedAt = new Date().toISOString(); x.history = (a.history || []).slice(-50); return x; }
   if(!(a.kind === "probation" && a.stage === "initial")){ const t = pick !== undefined || !a.items ? apTplOf(a, pick) : null; if(t){ x.tplId = pick !== undefined ? pick : (a.tplId || ""); x.tplName = t.name; } x.items = clone(items); }
   if(a.kind === "probation" && a.stage === "initial"){ x.acts = Object.fromEntries(AP_ACTS.map(([id]) => [id, {st:dv(k, "act:" + id, a.acts?.[id]?.st || "todo"), note:(dv(k, "actn:" + id, a.acts?.[id]?.note || "") || "").trim().slice(0, 300)}])); x.objectives = String(g("objectives", "")).trim().slice(0, 3000); }
   else {
@@ -2465,7 +2633,7 @@ async function apSave(id, share){
   const a = apOf(id); if(!apCanEdit(a)) return;
   const x = apCollect(a), by = S.realEmpId || S.me, now = x.updatedAt;
   if(share){
-    const miss = apV2(a) ? apMissing2(a, x) : a.kind === "probation" && a.stage === "initial" ? (!x.objectives ? "Write the probation objectives." : null)
+    const miss = apRR(a) ? rrMissing(a, x) : apV2(a) ? apMissing2(a, x) : a.kind === "probation" && a.stage === "initial" ? (!x.objectives ? "Write the probation objectives." : null)
       : (x.items || apItems(a)).some(([k]) => !x.scores[k]) ? "Score every item (1–5)." : !x.strengths || !x.improvements ? "Write the strengths and areas to improve." : a.kind === "monitor" && !x.monSummary ? "Write the performance summary for the monitoring period." : null;
     const err = miss || (!x.decision && !apV2(a) ? "Choose the recommendation." : !x.sessionDate ? "Enter the session date — share it during or right after the meeting." : x.sessionDate > today() ? "The session date can't be in the future." : null);
     if(err){ S.ui.apErr = err; renderModal(); return; }
@@ -2478,6 +2646,8 @@ async function apSave(id, share){
       await notify(a.empId, `Your ${apTitle(a).toLowerCase()} is ready`, `Shared by ${nm(by)} after your session · please acknowledge it`, "reviews", a.id, "appraisal_shared",
         {heading:`Your ${apTitle(a)} was shared with you`, intro:`${nm(by)} went through your review with you on ${fmt(x.sessionDate)}. Please open it in the HRM and confirm you received it — you can add your own comment.`, rows:[["Review", apTitle(a)], ["Session", fmt(x.sessionDate)]], tone:"info", cta:{label:"Open my review", go:"reviews", ref:a.id}});
       for(const h of activeE().filter(z => z.role === "hrd" && z.id !== by)) await notify(h.id, `Review shared: ${nm(a.empId)}`, `${apTitle(a)} · ${x.decision} · waiting sign-off`, "reviews", a.id, "appraisal_ack");
+      if(a.kind === "renewal" && x.rrv?.intent === "leave"){ const hd = hrdApprover(emp(a.empId)); if(hd) await notify(hd.id, `Prepare offboarding: ${nm(a.empId)}`, `Doesn't want to continue after ${fmt(emp(a.empId)?.contract?.end)} — handover, exit checklist, final pay`, "reviews", a.id, "appraisal_ack",
+        {heading:`${nm(a.empId)} doesn't want to continue the contract`, intro:`In the contract renewal session, ${nm(a.empId)} said they don't want to continue after the contract ends. Please prepare the offboarding: handover, exit checklist, return of company items and final pay.`, rows:[["Employee", nm(a.empId)], ["Contract ends", fmt(emp(a.empId)?.contract?.end)], ["Recorded by", nm(by)]], tone:"warn", cta:{label:"Open the review", go:"reviews", ref:a.id}}); }
       audit("review_shared", nm(a.empId), apTitle(a));
     }
   }, share ? `Shared with ${first(a.empId)}. They'll be asked to acknowledge it.` : "Draft saved.");
@@ -2500,6 +2670,7 @@ async function apSign(id){
   const x = Object.assign(clone(a), {status:"closed", hrDecision:dv(k, "hrDecision", a.decision), hrNote:String(dv(k, "hrNote", "") || "").trim().slice(0, 2000), hrBy:by, hrAt:now, closedAt:now});
   x.history = (a.history || []).concat([{at:now, by, action:"signed off", note:x.hrDecision}]);
   const d = x.hrDecision || "", fu = [];
+  if(a.kind === "renewal" && /^Do not renew/.test(d) && e?.contract?.end) fu.push([`Prepare offboarding — ${e.name} (contract ends ${fmt(e.contract.end)}): handover, exit checklist, company items, final pay`, [addDays(e.contract.end, -30), today()].sort()[1]]);
   const inner = inProb(e);   // probation inside a PKWT / PKWTT: no new contract needed
   if(a.kind === "probation" && a.stage === "final" && inner && /^Extend/.test(d)){ if(a.newEndDate) fu.push([`Probation extended until ${fmt(a.newEndDate)} — ${e?.name}: confirm it on the profile when it ends`, a.newEndDate]); }
   else if(a.kind === "probation" && a.stage === "final" && inner && /^(Confirm|Pass)/.test(d)){ /* confirmed below */ }
@@ -2555,7 +2726,7 @@ function apSalBlock(a, k){
     const f = apSalForm(a, k), opt = (v, l, h) => `<label class="chk"><input type="radio" name="salDec" value="${v}" data-rerender="1" ${f.dec === v ? "checked" : ""}><span><b>${l}</b><br><span class="small muted">${h}</span></span></label>`;
     return `<div class="card" style="border-color:var(--warn,#b26205)"><div class="card-b stack"><b>HRD · salary decision <span class="tag">confidential</span></b>
       ${a.status === "shared" ? `<p class="small muted" style="margin:0">${esc(first(a.empId))} hasn't acknowledged yet (shared ${fmt((a.sharedAt || "").slice(0, 10))}). You can still decide.</p>` : ""}
-      <p class="small muted" style="margin:0">Supervisor's recommendation: <b>${esc(a.decision || "—")}</b>${a.overall ? ` · score ${Number(a.overall).toFixed(2)} (${esc(a.band || "")})` : ""}. Amounts are seen only by HRD, Finance and the General Manager.</p>
+      <p class="small muted" style="margin:0">Supervisor's recommendation: <b>${esc(a.decision || "—")}</b>${a.rrPct != null ? ` · scorecard ${a.rrPct}% (${esc(a.rrBand)})${a.rrT2 != null ? ` · behaviour ${a.rrT2}/100` : ""}` : a.overall ? ` · score ${Number(a.overall).toFixed(2)} (${esc(a.band || "")})` : ""}. Amounts are seen only by HRD, Finance and the General Manager.</p>
       <div class="stack" style="gap:8px">${opt("raise", "Recommend a salary increase", `Goes to the General Manager${gm ? ` (${esc(gm.name)})` : ""} for approval, then to Finance.`)}${opt("monitor", "Monitor first", "No decision yet — the supervisor reviews again after the monitoring period.")}${opt("none", "No salary increase", "The review is closed.")}</div>
       ${f.dec === "raise" ? `${f.cur ? "" : `<div class="note warn">${ic("info")}<div>No salary is recorded for ${esc(first(a.empId))} yet — enter the current one (it is saved with the decision).</div></div>
         <div class="fields"><label class="f"><span>Current basic salary (Rp)</span><input type="text" inputmode="numeric" name="oldBasic" data-rerender="1" value="${esc(dv(k, "oldBasic", ""))}"></label><label class="f"><span>Current transport + phone (Rp)</span><input type="text" inputmode="numeric" name="oldTransport" data-rerender="1" value="${esc(dv(k, "oldTransport", ""))}"></label></div>`}
