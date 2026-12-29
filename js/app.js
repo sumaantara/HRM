@@ -443,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.39", SCHEMA = 2;
+const APP_VERSION = "4.40", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -4549,10 +4549,10 @@ function renderBrand(){
 
 /* ---------- employee import ---------- */
 const TPL = [
-  ["empNo","Employee ID",1,"Unique ID, e.g. ONE-0040. Existing IDs update that employee."],["name","Full Name",1,""],["nickname","Nickname",0,"What colleagues call them"],["email","Work Email",0,""],["phone","Phone",0,""],
+  ["empNo","Employee ID",0,"Leave empty for new employees: the system creates it (company code + number, e.g. SIB-0012). Only in the export, to update existing employees."],["name","Full Name",1,""],["nickname","Nickname",0,"What colleagues call them"],["email","Work Email",0,""],["phone","Phone",0,""],
   ["gender","Gender",0,"F or M"],["birthDate","Date of Birth",1,"DD/MM/YYYY — required for new employees (password of the payslip PDF)"],["position","Position",1,"Job title, e.g. Front Office Staff"],
   ["division","Division",1,"From the Divisions list"],["office","Office",1,"From the Offices list"],["jobLevel","Job Level",1,"From the Job Levels list"],
-  ["supervisorNo","Supervisor Employee ID",0,"Employee ID of the direct supervisor"],["hrAdmin","HRD Admin",0,"Yes or No"],["joinDate","Join Date",1,"DD/MM/YYYY"],
+  ["supervisorNo","Supervisor",0,"Full name of the direct supervisor, exactly as in the HRM or in this file"],["hrAdmin","HRD Admin",0,"Yes or No"],["joinDate","Join Date",1,"DD/MM/YYYY"],
   ["status","Status",0,"Active or Resigned (probation follows the contract)"],["ctype","Contract Type",0,"Probation, PKWT or PKWTT"],
   ["cstart","Contract Start",0,"DD/MM/YYYY (default: join date)"],["cend","Contract End",0,"DD/MM/YYYY (empty for PKWTT)"],
   ["q:annual","Annual Leave Balance",0,"Days available now (optional)"],["q:sick","Sick Leave Balance",0,"Days available now (optional)"],
@@ -4564,27 +4564,28 @@ const canon = (list, v) => list.find(x => x.toLowerCase() === String(v).trim().t
 const dmyStr = s => s ? `${s.slice(8,10)}/${s.slice(5,7)}/${s.slice(0,4)}` : "";
 function tplRow(e){
   return [e.empNo, e.name, e.nickname||"", e.email||"", e.phone||"", e.gender||"", dmyStr(e.birthDate), e.position, divOf(e), e.office||"", jobOf(e),
-    e.supervisorId ? emp(e.supervisorId)?.empNo || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), empSt(e), e.contract?.type || "",
+    e.supervisorId ? emp(e.supervisorId)?.name || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), empSt(e), e.contract?.type || "",
     dmyStr(e.contract?.start), dmyStr(e.contract?.end), LT().annual?.track ? balance(e.id,"annual").avail : "", LT().sick?.track ? balance(e.id,"sick").avail : "", e.attName || "", coCode(e)].concat(PD_TPL.map(([k]) => pdVal(e, personalOf(e.id), k)));
 }
 async function downloadEmpTemplate(withData){
   let X; try { X = await loadXLSX(); } catch(e){ toast("The spreadsheet tool couldn't load. Check your connection."); return; }
-  const head = TPL.map(c => c[1] + (c[2] ? " *" : ""));
+  const cols = withData ? TPL : TPL.filter(c => c[0] !== "empNo");   // 4.40: the blank template has no Employee ID (created by the system)
+  const head = cols.map(c => c[1] + (c[2] ? " *" : ""));
   const sup = activeE().find(e => ["gm","supervisor"].includes(e.role));
   const rows = withData ? E().map(tplRow) : [
-    ["ONE-0101","Example Person One","One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Active","Probation","03/11/2026","01/02/2027","","","Person One"],
-    ["ONE-0102","Example Person Two","","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.empNo||"","No","01/06/2024","Active","PKWT","01/06/2026","31/05/2027","10","12","P. Two"]];
+    ["Example Person One","One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.name||"","No","03/11/2026","Active","Probation","03/11/2026","01/02/2027","","","Person One"],
+    ["Example Person Two","","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.name||"","No","01/06/2024","Active","PKWT","01/06/2026","31/05/2027","10","12","P. Two"]];
   const ws = X.utils.aoa_to_sheet([head].concat(rows));
-  ws["!cols"] = TPL.map(c => ({wch: Math.max(14, c[1].length + 4)}));
-  ws["!freeze"] = {xSplit:2, ySplit:1};
-  const lists = [["Marital Status", PD_OPT.marital],["Blood Type", PD_OPT.blood],["Religion", PD_OPT.religion],["Education Level", PD_OPT.edu],["Divisions", cfg().divisions||[]],["Offices", cfg().offices||[]],["Job Levels", JOBS().map(j => j.name)],["Gender",["F","M"]],["Status",["Probation","Active","Resigned"]],["Contract Type",["Probation","PKWT","PKWTT"]],["HRD Admin",["Yes","No"]]];
+  ws["!cols"] = cols.map(c => ({wch: Math.max(14, c[1].length + 4)}));
+  ws["!freeze"] = {xSplit:withData ? 2 : 1, ySplit:1};
+  const lists = [["Marital Status", PD_OPT.marital],["Blood Type", PD_OPT.blood],["Religion", PD_OPT.religion],["Education Level", PD_OPT.edu],["Divisions", cfg().divisions||[]],["Offices", cfg().offices||[]],["Job Levels", JOBS().map(j => j.name)],["Gender",["F","M"]],["Status",["Active","Resigned"]],["Contract Type",["PKWT","PKWTT","Internship","SPK"]],["HRD Admin",["Yes","No"]]];
   const n = Math.max(...lists.map(l => l[1].length));
   const ws2 = X.utils.aoa_to_sheet([lists.map(l => l[0])].concat(Array.from({length:n}, (_,i) => lists.map(l => l[1][i] || ""))));
   ws2["!cols"] = lists.map(() => ({wch:24}));
-  const ws3 = X.utils.aoa_to_sheet([["Column","Required","How to fill"]].concat(TPL.map(c => [c[1], c[2] ? "Yes" : "No", c[3]])).concat([[],["Notes"],
+  const ws3 = X.utils.aoa_to_sheet([["Column","Required","How to fill"]].concat(cols.map(c => [c[1], c[2] ? "Yes" : "No", c[3]])).concat([[],["Notes"],
     ["• Keep the header row as it is. One employee per row; delete the example rows."],["• Dates: DD/MM/YYYY or real Excel dates."],
     ["• Division, Office and Job Level must match the 'Allowed values' sheet (HRD can add new values in Settings → Organization, or tick 'Add new values' when importing)."],
-    ["• An Employee ID that already exists updates that employee; only filled cells are changed."],
+    ["• New employees get their Employee ID from the system. To update employees, use “Export current employees” (it has the Employee ID column) or write the exact Full Name: a name that matches one employee updates that employee. Only filled cells are changed."],["• Supervisor: write the full name of the direct supervisor — someone already in the HRM or a row in this file."],
     ["• The personal data columns (Marital Status … Education GPA) are optional and can be filled in later. Only HRD and the employee see them in the HRM — keep this file private. KTP / passport scans are uploaded on the profile (Personal Data)."],
     ["• New employees get leave quota from Settings → Leave Types. Fill the balance columns to set a specific number of days instead."]]));
   ws3["!cols"] = [{wch:26},{wch:10},{wch:70}];
@@ -4598,9 +4599,9 @@ async function readEmpFile(file){
     const X = await loadXLSX(), wb = X.read(await file.arrayBuffer(), {type:"array", raw:false, cellDates:false});
     const name = wb.SheetNames.find(n => /employ|karyawan/i.test(n)) || wb.SheetNames[0];
     const rows = X.utils.sheet_to_json(wb.Sheets[name], {header:1, raw:true, defval:""});
-    let hi = rows.findIndex(r => r.some(c => hkey(c) === "employeeid") && r.some(c => hkey(c) === "fullname"));
+    let hi = rows.findIndex(r => r.some(c => hkey(c) === "fullname") && r.some(c => ["position","joindate","employeeid"].includes(hkey(c))));
     if(hi < 0) throw new Error("header");
-    const cols = {}; rows[hi].forEach((h,i) => { const t = TPL.find(c => hkey(c[1]) === hkey(h)); if(t) cols[t[0]] = i; });
+    const cols = {}; rows[hi].forEach((h,i) => { const t = TPL.find(c => hkey(c[1]) === hkey(h)) || (hkey(h) === "supervisoremployeeid" ? TPL.find(c => c[0] === "supervisorNo") : null); if(t) cols[t[0]] = i; });
     S.ui.empImp = {file:file.name, rows:rows.slice(hi+1).map((r,i) => ({line:hi+i+2, r})).filter(x => x.r.some(c => String(c).trim() !== "")), cols, addNew:false};
   } catch(err){ S.ui.empImp = {error: err?.message === "header" ? "Couldn't find the template header row (Employee ID, Full Name, …). Use the template from “Download template”." : err?.message === "load" ? "The spreadsheet tool couldn't load. Check your connection and try again." : "This file couldn't be read. Upload the .xlsx template."}; }
   render();
@@ -4611,14 +4612,27 @@ function validateImport(){
   const adds = {division:new Set(), office:new Set(), jobLevel:new Set()};
   const g = (r, k) => C[k] == null ? "" : r[C[k]];
   const fileNos = new Set(I.rows.map(x => String(g(x.r,"empNo")).trim().toUpperCase()).filter(Boolean));
+  /* 4.40: rows without an Employee ID match an existing employee by exact full name, otherwise get a new ID from the system;
+     the Supervisor column takes a full name (an Employee ID still works) */
+  const nk = v => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const byName = n => { const all = E().filter(x => nk(x.name) === nk(n)), act = all.filter(x => x.status !== "Resigned"); return act.length ? act : all; };
+  const coOfRow = r => { const cv = String(g(r,"company") ?? "").trim().toLowerCase(); return cv ? COS().find(c => [c.code, c.name, c.id].some(x => String(x).toLowerCase() === cv))?.id || "" : ""; };
+  const taken = new Set([...fileNos]), noOf = new Map(), fileByName = new Map();
+  for(const {line, r} of I.rows){ let no = String(g(r,"empNo") ?? "").trim(); const nm = String(g(r,"name") ?? "").trim();
+    if(!no && nm){ const m = byName(nm); if(m.length === 1) no = m[0].empNo || ""; else if(!m.length){ no = nextEmpNo(coOfRow(r), [...taken], "EMP-"); taken.add(no.toUpperCase()); } }
+    noOf.set(line, no); if(nm && no){ const k = nk(nm); fileByName.set(k, fileByName.has(k) && fileByName.get(k) !== no.toUpperCase() ? "?" : no.toUpperCase()); } }
+  const supNo = v => { const u = String(v).trim().toUpperCase(); if(fileNos.has(u) || empByNo(u)) return u;
+    const f = fileByName.get(nk(v)); if(f) return f === "?" ? "?" : f; const m = byName(v); return m.length === 1 ? String(m[0].empNo || "").toUpperCase() || "" : m.length ? "?" : ""; };
   for(const {line, r} of I.rows){
     const o = {line, errors:[], warnings:[]}, str = k => String(g(r,k) ?? "").trim();
     { const cv = str("company"); if(cv){ const co = COS().find(c => [c.code, c.name, c.id].some(x => String(x).toLowerCase() === cv.toLowerCase())); if(co) o.companyId = co.id; else o.errors.push(`Unknown company “${cv}” — use ${COS().map(c => c.code).join(", ")}`); } }
     o.empNo = str("empNo"); o.name = str("name"); o.nickname = str("nickname"); o.email = str("email"); o.phone = str("phone"); o.attName = str("attName"); o.position = str("position"); o.cno = str("cno"); o.supervisorNo = str("supervisorNo");
+    if(!o.empNo){ const m = o.name ? byName(o.name) : []; if(m.length > 1) o.errors.push(`More than one employee is called “${o.name}” — fill the Employee ID (from “Export current employees”)`); o.empNo = noOf.get(line) || ""; o.autoNo = !m.length && !!o.empNo; if(o.autoNo && fileByName.get(nk(o.name)) === "?") o.errors.push(`“${o.name}” appears more than once in this file — use distinct full names`); }
     const key = o.empNo.toUpperCase();
     o.existing = key ? empByNo(key) : null;
+    if(o.supervisorNo){ const sv = o.supervisorNo, sn = supNo(sv); if(sn === "?"){ o.warnings.push(`More than one person is called “${sv}” — supervisor left empty`); o.supervisorNo = ""; } else if(!sn){ o.warnings.push(`Supervisor “${sv}” not found — left empty`); o.supervisorNo = ""; } else o.supervisorNo = sn; }
     for(const [k,l,req] of TPL) if(req && !str(k) && (!o.existing || k === "empNo")) o.errors.push(`${l} is empty`);
-    if(key){ if(seen.has(key)) o.errors.push(`Employee ID repeats row ${seen.get(key)}`); else seen.set(key, line); }
+    if(key){ if(seen.has(key)) o.errors.push(`${o.autoNo || !str("empNo") ? "Same employee (Full Name)" : "Employee ID"} repeats row ${seen.get(key)}`); else seen.set(key, line); }
     const gv = str("gender").toLowerCase(); o.gender = /^(f|female|p|perempuan|wanita|w)$/.test(gv) ? "F" : /^(m|male|l|laki.?laki|pria)$/.test(gv) ? "M" : ""; if(gv && !o.gender) o.warnings.push(`Gender “${str("gender")}” not recognised`);
     for(const k of ["birthDate","joinDate","cstart","cend"]){ const v = g(r,k); o[k] = v === "" ? "" : parseDateVal(v, true); if(v !== "" && !o[k]) (k === "joinDate" ? o.errors : o.warnings).push(`${TPL.find(c => c[0]===k)[1]} “${v}” isn't a valid date`); }
     for(const k of ["division","office","jobLevel"]){ const v = str(k); if(!v) continue; const c = canon(lists[k], v); if(c) o[k] = c; else if(I.addNew){ o[k] = v; adds[k].add(v); o.warnings.push(`New ${TPL.find(t => t[0]===k)[1].toLowerCase()} “${v}” will be added`); } else o.errors.push(`${TPL.find(t => t[0]===k)[1]} “${v}” isn't in Settings`); }
@@ -4627,7 +4641,6 @@ function validateImport(){
     const hv = str("hrAdmin").toLowerCase(); o.hrAdmin = hv === "" ? null : /^(y|yes|ya|true|1)$/.test(hv);
     if(o.hrAdmin != null && !realAdmin()){ if(o.hrAdmin) o.warnings.push("HRD access can only be granted by Admin — ignored"); o.hrAdmin = null; }
     if(o.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(o.email)) o.warnings.push("Email looks invalid");
-    if(o.supervisorNo && !fileNos.has(o.supervisorNo.toUpperCase()) && !empByNo(o.supervisorNo)) o.warnings.push(`Supervisor ${o.supervisorNo} not found — left empty`);
     if(o.supervisorNo && o.supervisorNo.toUpperCase() === key) o.errors.push("Employee can't be their own supervisor");
     o.pd = {}; for(const [k, l] of PD_TPL){ let v = str("pd:" + k); if(!v) continue;
       const t = PD.flatMap(x => x[2]).find(f => f[0] === k)?.[2] || "";
@@ -4666,7 +4679,7 @@ function importPanel(){
       <div class="grid kpis k4">${kpi("New employees", nNew, "will be created")}${kpi("Updates", nUpd, "existing Employee IDs")}${kpi("Rows with errors", bad, "will be skipped", bad ? "warn" : "")}${kpi("Warnings", V.rows.reduce((s,r) => s + r.warnings.length, 0), "imported with defaults")}</div>
       <label class="chk"><input type="checkbox" id="emp-addnew" ${I.addNew?"checked":""} ${isAdmin()?"":"disabled"}><span>Add new offices, divisions and job levels found in the file to Settings${isAdmin() ? "" : " (Admin only — ask Admin to add them in Settings → Organization)"}</span></label>
       <div class="tw" style="border:1px solid var(--line);border-radius:10px;max-height:420px;overflow:auto"><table class="t"><thead><tr><th>Row</th><th>Employee</th><th>Action</th><th>Division · Office</th><th>Job level</th><th>Check</th></tr></thead><tbody>
-        ${V.rows.map(r => `<tr><td class="num">${r.line}</td><td><b style="font-weight:600">${esc(r.name||"—")}</b><br><span class="small muted">${esc(r.empNo||"no ID")} · ${esc(r.position||"")}</span></td>
+        ${V.rows.map(r => `<tr><td class="num">${r.line}</td><td><b style="font-weight:600">${esc(r.name||"—")}</b><br><span class="small muted">${esc(r.empNo||"no ID")}${r.autoNo ? " (new)" : ""} · ${esc(r.position||"")}</span></td>
           <td>${r.errors.length ? `<span class="pill p-rejected">Skip</span>` : r.action === "new" ? `<span class="pill p-approved">New</span>` : `<span class="pill p-info">Update</span>`}</td>
           <td>${esc(r.division||"—")} · ${esc(r.office||"—")}</td><td>${esc(r.jobLevel||"—")}</td>
           <td style="white-space:normal;min-width:240px">${r.errors.map(x => `<div class="down small">• ${esc(x)}</div>`).join("")}${r.warnings.map(x => `<div class="small" style="color:var(--warn)">• ${esc(x)}</div>`).join("")}${!r.errors.length && !r.warnings.length ? `<span class="small up">Ready</span>` : ""}</td></tr>`).join("")}
@@ -5022,8 +5035,8 @@ async function saveCand(id){
     `${c.name} saved.${added.length ? ` ${added.map(first).join(", ")} notified.` : ""}`);
 }
 /* next free Employee ID of a company: SIB-0001, SSD-0001, BR-0001 … */
-function nextEmpNo(coId, taken){
-  const co = coById(coId); if(!co) return ""; const pre = String(co.code).toUpperCase() + "-", used = new Set(taken || []);
+function nextEmpNo(coId, taken, fb){
+  const co = coById(coId); if(!co && !fb) return ""; const pre = co ? String(co.code).toUpperCase() + "-" : fb, used = new Set(taken || []);
   const n = Math.max(0, ...S.R.employees.concat([...used].map(x => ({empNo:x}))).map(e => { const v = String(e.empNo||"").toUpperCase(); return v.startsWith(pre) && /^\d+$/.test(v.slice(pre.length)) ? Number(v.slice(pre.length)) : 0; })) + 1;
   return pre + String(n).padStart(4, "0");
 }

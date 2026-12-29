@@ -223,3 +223,9 @@ Notifications were readable by every signed-in member. Now read/update/delete on
   (`inProb`) or an old-style "Probation" contract that hasn't ended. `stPill(e)` renders Active + a Probation badge; `empSt(e)` maps old
   "Probation" records to Active (forms, export). Import maps "probation" to Active.
 - Dashboard / team counts, review recommendations and the no-supervisor warning use `onProb`. Review scheduling already used the contract.
+
+## v4.40 — employee import without Employee ID; supervisor by name
+- The blank template has no Employee ID column (the export keeps it for updates). A row without an ID updates the one employee with the
+  exact same full name; otherwise it is new and gets `nextEmpNo(company, taken, "EMP-")` (company code + number, EMP- without a company).
+- The Supervisor column takes a full name (an ID still works; the old "Supervisor Employee ID" header is still read). Names are resolved
+  against the file first, then the HRM; an ambiguous or unknown name leaves the supervisor empty with a warning.
