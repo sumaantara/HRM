@@ -160,3 +160,10 @@ Multi-MB kop/cap images made `generate` fail with "CPU Time exceeded" / "Memory 
 
 ### v4.31.1 — private notifications (migration 0016)
 Notifications were readable by every signed-in member. Now read/update/delete only by the recipient (`data.to = hrm_my_emp()`) or HR; insert by any member. `backend.js` writes `notifs/*` with a plain INSERT (no RETURNING, so sending to someone else doesn't need read access) and falls back to UPDATE when the doc exists (mark as read).
+
+### v4.32.0 — contract types Internship / PKWT / PKWTT, probation inside the contract
+- New contracts: `CT_TYPES` Internship, PKWT, PKWTT ("Probation" stays only for old records). Internship: no leave quota (Unpaid only), default 90 days.
+- PKWT (0–6 months) and PKWTT (0–3 months) can carry a probation: `contract.prob`, `contract.probEnd`, `contract.quotaPending`. The contract still counts from its start. During it: status Probation, no quota, the Initial/Mid/Final reviews from the contract start (`apPlan`, then salary/renewal reviews as usual).
+- `probConfirm(empId)`: status Active, `probDone`, the contract's leave quota added (`grantDefaults(e, type)`). Runs when HR signs off a Final probation review with "Confirm appointment" / "Pass…", or from the profile button "Confirm probation passed". "Extend" with a new date moves `probEnd`.
+- Reminders / Needs attention show the probation end; headcount counts people in probation once.
+- Legal note: PP 35/2021 Pasal 12 — a probation in a PKWT is void and counts as service. The HRM keeps the contract dates from the PKWT start; the company decides how it uses the evaluation period.
