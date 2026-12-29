@@ -411,6 +411,17 @@
           if (row) applyRow(row);
           return;
         }
+        // collections with separate insert / update rules (requests 0019, overtime 0018, apprr 0019): an upsert would check the
+        // changed row against the insert rule (e.g. "only your own pending request"), so update first and insert only when new
+        if (/^(requests|overtime|apprr|salary)\//.test(path)) {
+          const up = await sb.from("docs").update({ data: clone(data) }).eq("path", path).select("path,col,data,version");
+          if (up.error) throw mapErr(up.error);
+          if (up.data && up.data.length) { applyRow(up.data[0]); return; }
+          const ins = await sb.from("docs").insert({ path, data: clone(data) }).select("path,col,data,version").maybeSingle();
+          if (ins.error) throw mapErr(ins.error);
+          if (ins.data) applyRow(ins.data);
+          return;
+        }
         const { data: row, error } = await sb.from("docs").upsert({ path, data: clone(data) }, { onConflict: "path" }).select("path,col,data,version").maybeSingle();
         if (error) throw mapErr(error);
         if (row) applyRow(row);
