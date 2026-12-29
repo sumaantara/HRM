@@ -433,7 +433,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.35.1", SCHEMA = 2;
+const APP_VERSION = "4.35.2", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -2166,7 +2166,7 @@ const RR_ROLE = {
   t4: {name:"Sales report", who:"Staff with sales (T4)", cols:[["ind","Individual sales","n"],["team","Team sales","n"]]},
   t42:{name:"Non-sales team report", who:"Administration roles with minimum sales — CS, MA, CSPT, after sales, full-time teacher, … (T4.2)", cols:[["leads","Total leads serviced","n"],["c1","Conversion to 1st stage (IDR/AUD)","n"],["c2","Conversion to 2nd stage (IDR/AUD) — if any","n"],["ref","Referral to other division (IDR/AUD)","n"],["resp","Average lead / client response time","t"],["sop","Client SOP compliance (%)","r"],["rev","Client review","t"],["ic","Individual clients","n"],["tc","Total clients","n"],["notes","Notes","t"]]},
   t5: {name:"Project & monthly work progress", who:"SnG, Finance & HR (T5)", cols:[["proj","Projects","t"],["work","Monthly work progress — type of work","t"],["done","Complete (Y/N)","yn"],["notes","Notes","t"],["ind","Total individual design / website tasks","n"],["team","Total team design / website tasks","n"]]},
-  t6: {name:"Social media progress", who:"Digital marketing — social media campaigns (T6)", groups:["Instagram (ID)","Instagram (AU)","Facebook (ID)","Facebook (AU)","TikTok (ID)","TikTok (AU)","YouTube (ID) — channel 1","YouTube (ID) — channel 2"].map(g => [g, RR_SM])},
+  t6: {name:"Social media progress", who:"Digital marketing — social media campaigns (T6)", groups:["Instagram (ID)","Instagram (AU)","Facebook (ID)","Facebook (AU)","TikTok (ID)","TikTok (AU)","YouTube (ID)","YouTube (AU)"].map(g => [g, RR_SM])},
   t7: {name:"Website & ads progress", who:"Digital marketing — website & advertorial campaigns (T7)", projects:true, groups:[
     ["Website", [["Article uploaded","n"],["New landing page","n"],["Content engagement / CTR","r"],["SEO / GEO / keyword performance","r"],["Organic lead","n"],["Lead conversion to 1st stage","n"],["Lead conversion to 2nd stage (if any)","n"],["MQL from organic","n"],["Revenue from organic","n"],["ROI","r"]]],
     ["Google ads", [["Paid lead","n"],["Lead conversion to 1st stage","n"],["Lead conversion to 2nd stage (if any)","n"],["MQL from Google ads","n"],["Google ads cost","n"],["Revenue from ads","n"],["ROI","r"]]],
