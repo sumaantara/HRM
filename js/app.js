@@ -438,7 +438,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.38.6", SCHEMA = 2;
+const APP_VERSION = "4.38.7", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -5443,7 +5443,7 @@ function mContract(){
     ${prob ? `<p class="small muted" style="margin:0">Probation until <b>${fmt(probEndOf(start, prob))}</b> · reviews on day ${probDays().initial}, ${probDays().mid} and ${probDays().final}.</p>` : ""}
     ${seeSalary() ? (() => { const cur = salaryAt(e.id, today()); return `<div class="fields"><label class="f"><span>Basic salary (Rp)</span><input type="text" inputmode="numeric" name="salBasic" placeholder="e.g. 4500000" value="${esc(dv(k,"salBasic", cur?.basic ?? ""))}"><small>Confidential — only HRD, Finance and the GM see it. Year 1 of this contract; later years come from the salary review.</small></label>
       <label class="f"><span>Transport + phone (Rp)</span><input type="text" inputmode="numeric" name="salTransport" placeholder="e.g. 500000" value="${esc(dv(k,"salTransport", cur?.transport ?? ""))}"></label></div>`; })() : ""}
-    <label class="chk"><input type="checkbox" name="status" ${dv(k,"status",true)?"checked":""}><span>Set employee status to ${prob ? "Probation" : "Active"}</span></label>
+    ${prob ? `<p class="small muted" style="margin:0">The status becomes <b>Probation</b> until HR confirms the probation.</p>` : `<label class="chk"><input type="checkbox" name="status" ${dv(k,"status",true)?"checked":""}><span>Set employee status to Active</span></label>`}
     ${noQuota(type) || prob ? noQuotaNote(type, prob) : grantFields(e, k, type)}
     ${dv(k,"grant",true) && (e.contracts || []).length ? (() => { const exp = expiring(e), carry = typesFor(e).filter(([x,t]) => t.track && t.carry).map(([x,t]) => [t.name, balance(e.id, x).avail]).filter(([, v]) => v > 0);
       return carry.length || exp.length ? `<div class="note">${ic("info")}<div>${carry.length ? `<b>Carried over:</b> ${carry.map(([n, v]) => `${esc(n)} ${v} day${v === 1 ? "" : "s"} left stay${v === 1 ? "s" : ""} and the new quota is added on top.`).join(" ")}` : ""}${exp.length ? `${carry.length ? "<br>" : ""}<b>Expire with this renewal:</b> ${exp.map(([x, v]) => `${esc(LT()[x].name)} ${v} day${v === 1 ? "" : "s"}`).join(", ")} (not carried over).` : ""}</div></div>` : ""; })() : ""}</div>
@@ -5475,7 +5475,7 @@ async function saveContract(){
   const gon = !!dv(k,"grant",true), exp = gon ? expiring(e) : [], at = c.start <= today() ? today() : c.start;
   const salB = seeSalary() ? rpIn(dv(k,"salBasic","")) : 0, salT = seeSalary() ? rpIn(dv(k,"salTransport","")) : 0;
   const x0 = exp.map(([t, v]) => ({id:uid("g"), date:at, type:t, delta:-v, reason:`Unused ${LT()[t].name} expired at contract renewal (not carried over)`, by:S.me}));
-  e.contract = c; e.contracts = (e.contracts||[]).concat([c]); if(dv(k,"status",true)) e.status = type === "Probation" || prob ? "Probation" : "Active";
+  e.contract = c; e.contracts = (e.contracts||[]).concat([c]); if(prob) e.status = "Probation"; else if(dv(k,"status",true)) e.status = type === "Probation" ? "Probation" : "Active";   // 4.38.7: a probation period always sets Probation
   e.quotaLog = (e.quotaLog||[]).concat(x0);
   const g = noQuota(type) || prob ? [] : grantEntries(readGrants(e, k, type), `${type} contract — added on ${e.contracts.length > 1 ? "renewal" : "new contract"}`, c.start <= today() ? today() : c.start);
   e.quotaLog = (e.quotaLog||[]).concat(g);
