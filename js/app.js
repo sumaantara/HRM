@@ -438,7 +438,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.38.0", SCHEMA = 2;
+const APP_VERSION = "4.38.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -2340,9 +2340,10 @@ function effDays(e, ym){
 }
 /* pay for one line (only for people who may see salaries) */
 function otLinePay(e, ln, pm){ const sal = salaryAt(e.id, monthEnd(pm)); if(!sal?.basic) return null; return Math.round(Number(ln.ok ?? ln.hours) / OT_H * sal.basic / effDays(e, pm)); }
-function otPayFor(empId, ym){ const e = emp(empId); if(!e) return 0; let s = 0;
-  for(const c of otAll()) if(c.empId === empId && c.status === "approved") for(const ln of c.lines || []) if(ln.pm === ym && Number(ln.ok) > 0){ const p = otLinePay(e, ln, ym); if(p) s += p; }
-  return s; }
+/* total approved hours of the month ÷ 7.5 × basic salary ÷ effective days — rounded once, on the total */
+function otPayFor(empId, ym){ const e = emp(empId); if(!e) return 0; let h = 0;
+  for(const c of otAll()) if(c.empId === empId && c.status === "approved") for(const ln of c.lines || []) if(ln.pm === ym && Number(ln.ok) > 0) h += Number(ln.ok);
+  return h ? (otLinePay(e, {ok:h}, ym) || 0) : 0; }
 const otTotal = (lines, f) => Math.round(lines.reduce((s, l) => s + (Number(l[f]) || 0), 0) * 100) / 100;
 const otSeeAll = () => isHR() || isGMe() || isPayroll();
 /* what the attendance says about a day (for HRD's check) */
@@ -2403,7 +2404,7 @@ function mOtView(){
   const e = emp(c.empId) || {}, k = "otv-" + c.id, hrNow = isHR() && c.status === "hr" && c.empId !== S.me, gmNow = isGMe() && c.status === "gm" && c.empId !== S.me, money = seeSalary() && c.empId !== S.me;
   const okv = (l, i) => hrNow ? Math.round((Number(dv(k, "ok" + i, l.ok ?? l.hours)) || 0) * 2) / 2 : (l.ok ?? null);
   const okSum = otTotal(c.lines.map((l, i) => ({ok:okv(l, i)})), "ok"), seeScan = isHR() || isGMe() || (isLead() && teamAll(S.me).some(x => x.id === c.empId));
-  const pay = money ? c.lines.reduce((s, l, i) => { const v = okv(l, i); const p = v != null ? otLinePay(e, {ok:v}, l.pm) : null; return p == null ? s : s + p; }, 0) : 0;
+  const pay = money ? [...new Set(c.lines.map(l => l.pm))].reduce((s, pm) => { const h = c.lines.reduce((t, l, i) => t + (l.pm === pm ? Number(okv(l, i)) || 0 : 0), 0), p = h ? otLinePay(e, {ok:h}, pm) : null; return p == null ? s : s + p; }, 0) : 0;
   return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h">${av(c.empId)}<h2>Overtime claim<br><span class="small muted" style="font-family:var(--f-body);font-weight:500">${esc(c.no)} · ${esc(nm(c.empId))}</span></h2><span class="pill ${OT_ST[c.status]?.[1] || ""}">${OT_ST[c.status]?.[0] || ""}</span><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b stack"><div class="kv"><div><span>Employee</span>${esc(e.position || "")} · ${esc(divOf(e))}</div><div><span>Submitted</span>${fmt(String(c.createdAt).slice(0, 10))}</div><div style="grid-column:1/-1"><span>Reason</span>${esc(c.reason)}</div></div>
     <div class="tw"><table class="t rt"><thead><tr><th>Date</th><th class="r">Claimed</th>${seeScan ? "<th>Attendance</th>" : ""}<th class="r">Approved</th><th>Paid with</th>${money ? `<th class="r">Amount</th>` : ""}</tr></thead><tbody>${c.lines.map((l, i) => { const v = okv(l, i), p = money && v != null ? otLinePay(e, {ok:v}, l.pm) : null; return `<tr>
