@@ -371,6 +371,8 @@ const NOTIFY = {
   appraisal_shared:  ["Review shared after the session", "Employee reviewed", "star", 4, true, "Performance"],
   appraisal_ack:     ["Review acknowledged / waiting sign-off", "Reviewer and HRD", "check", 4, false, "Performance"],
   appraisal_closed:  ["Review signed off by HR", "Employee and reviewer", "shield", 5, true, "Performance"],
+  career:            ["Promotion / position change", "The employee", "star", 4, true, "People"],
+  birthday:          ["Happy birthday email (sent by the server at 08:00 WITA)", "The employee", "star", 4, true, "People"],
   salary_gm:         ["Salary increase waiting for approval (no amounts)", "General Manager", "chart", 5, true, "Performance"],
   salary_raise:      ["Salary increase approved (no amounts)", "Finance (Payroll access)", "chart", 5, true, "Payroll"],
   salary_result:     ["Salary increase approved / declined by the GM", "HRD who recommended it", "chart", 5, false, "Performance"],
@@ -431,8 +433,8 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.33.0", SCHEMA = 2;
-const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior"];
+const APP_VERSION = "4.34.0", SCHEMA = 2;
+const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
 const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank","salary"];
@@ -1092,7 +1094,8 @@ const nextOccur = md => { const t = today(), y = Number(t.slice(0,4)); const s =
 function peopleEvents(days, scope){
   const t = today(), list = [];
   for(const e of scope){
-    if(e.birthDate){ const d = nextOccur(e.birthDate.slice(5)), n = diffDays(t, d); if(n <= days) list.push({id:e.id, kind:"birthday", date:d, n, label:"Birthday"}); }
+    const md = e.birthDate ? e.birthDate.slice(5) : /^\d{2}-\d{2}$/.test(e.bday || "") ? e.bday : "";
+    if(md){ const d = nextOccur(md), n = diffDays(t, d); if(n <= days) list.push({id:e.id, kind:"birthday", date:d, n, label:"Birthday"}); }
     if(e.joinDate && e.joinDate < t){ const d = nextOccur(e.joinDate.slice(5)), yrs = Number(d.slice(0,4)) - Number(e.joinDate.slice(0,4)), n = diffDays(t, d);
       if(yrs >= 1 && n <= days) list.push({id:e.id, kind:"anniv", date:d, n, label:`${yrs}-year work anniversary`}); }
     if(e.joinDate && diffDays(e.joinDate, t) <= 30 && diffDays(t, e.joinDate) <= days) list.push({id:e.id, kind:"join", date:e.joinDate, n:diffDays(t, e.joinDate), label:e.joinDate > t ? "Starts work" : "New joiner"});
@@ -1159,10 +1162,17 @@ function todayStrip(scope){
     <div><span class="kl">${isMgmt()?"Open time-off requests":"Waiting for you"}</span><span class="kval num">${pend}</span><button class="btn link small" type="button" data-act="go" data-v="${isMgmt()?"myrequests":"approvals"}" ${isMgmt()?'data-p="all"':""}>Open ${ic("right")}</button></div>
   </section>`;
 }
+const bdayToday = () => { const md = today().slice(5); return activeE().filter(e => !e.system && ((e.birthDate || "").slice(5) === md || e.bday === md || (md === "02-28" && !leapYear(Number(today().slice(0, 4))) && ((e.birthDate || "").slice(5) === "02-29" || e.bday === "02-29")))); };
+const leapYear = y => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+function bdayBanner(m){
+  const L = bdayToday(); if(!L.length) return "";
+  const mine = L.some(e => e.id === m.id), others = L.filter(e => e.id !== m.id), names = others.map(e => `<b>${esc(e.nickname || e.name)}</b>${e.position ? ` <span class="small muted">(${esc(e.position)})</span>` : ""}`);
+  return `<div class="note ok" style="align-items:center">${ic("star")}<div>${mine ? `<b>Happy birthday, ${esc(m.nickname || first(m.id))}!</b> Wishing you a wonderful year ahead from all of us. ` : ""}${others.length ? `Today is ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.slice(-1) : names[0]}'s birthday — don't forget to wish them a happy birthday!` : ""}</div></div>`;
+}
 function dashHead(m, actions){
   const d = new Date(), hr = d.getHours(), greet = hr < 11 ? "Good morning" : hr < 15 ? "Good afternoon" : hr < 19 ? "Good evening" : "Good night";
   return `<div class="page-h"><div><span class="label">${DOWL[d.getDay()]}, ${d.getDate()} ${MONL[d.getMonth()]} ${d.getFullYear()}</span><h1 style="margin-top:4px">${greet}, ${esc(m.name.split(" ")[0])}</h1></div><div class="row">${actions}</div></div>`
-   + (E().some(e => e.example) ? `<div class="note">${ic("info")}<div><b>Sample data.</b> All people and records are fictional. ${S.mode === "db" ? (realAdmin() ? `As Admin you can act on behalf of any sample person from the profile menu (top right) — e.g. <b>Budi Santoso</b> (HRD), <b>Gede Saputra</b> (Supervisor) or <b>Komang Wira</b> (Employee). Remove the sample data before going live.<div style="margin-top:10px">${sampleBtn()}</div>` : "The administrator will replace it with real data before go-live.") : `Switch roles from the profile menu at the top right.`}</div></div>` : "");
+   + (E().some(e => e.example) ? `<div class="note">${ic("info")}<div><b>Sample data.</b> All people and records are fictional. ${S.mode === "db" ? (realAdmin() ? `As Admin you can act on behalf of any sample person from the profile menu (top right) — e.g. <b>Budi Santoso</b> (HRD), <b>Gede Saputra</b> (Supervisor) or <b>Komang Wira</b> (Employee). Remove the sample data before going live.<div style="margin-top:10px">${sampleBtn()}</div>` : "The administrator will replace it with real data before go-live.") : `Switch roles from the profile menu at the top right.`}</div></div>` : "") + bdayBanner(m);
 }
 
 function vDashboard(){
@@ -4625,11 +4635,15 @@ function mEmp(){
     <label class="f"><span>Company (PT)</span><select name="companyId" data-rerender="1"><option value="">Select company</option>${COS().map(c => `<option value="${c.id}" ${coV===c.id?"selected":""}>${esc(c.name)}</option>`).join("")}</select>${!isNew && e0.companyId && coV !== e0.companyId ? `<small>Moving to another PT keeps the Employee ID — give a new one in Settings → Company → Assign new Employee IDs.</small>` : ""}</label>
     <label class="f"><span>Employee ID</span><input type="text" name="empNo" value="${esc(dv(k,"empNo",base.empNo||""))}" ${isNew && !coV ? `placeholder="Choose the PT first"` : ""}>${isNew ? `<small>Filled in automatically for the chosen PT.</small>` : (e0.formerEmpNos||[]).length ? `<small>Earlier ID: ${esc(e0.formerEmpNos.join(", "))}</small>` : ""}</label>${f("email","Work email","email")}${f("phone","Phone","tel")}${f("attName","Name on attendance machine")}
     <label class="f"><span>Gender</span><select name="gender"><option value="">—</option><option value="F" ${dv(k,"gender",base.gender)==="F"?"selected":""}>Female</option><option value="M" ${dv(k,"gender",base.gender)==="M"?"selected":""}>Male</option></select></label>
-    ${f("position","Position")}${orgSelect(k,"division","Division","divisions",base.division)}${orgSelect(k,"office","Office","offices",base.office)}
+    ${f("position","Position")}${orgSelect(k,"division","Division","divisions",base.division)}
+    ${e0 && isHR() && (String(dv(k,"position",base.position||"")).trim() !== (base.position||"") || dv(k,"jobLevel",base.jobLevel||"") !== (base.jobLevel||"")) ? `<div class="f full card" style="padding:12px 14px;border-color:var(--pri)"><b>Position change: ${esc(base.position||"—")} → ${esc(String(dv(k,"position",base.position||"")).trim()||"—")}${dv(k,"jobLevel",base.jobLevel||"") !== (base.jobLevel||"") ? ` · ${esc(base.jobLevel||"—")} → ${esc(dv(k,"jobLevel",""))}` : ""}</b>
+      <div class="row" style="gap:16px;flex-wrap:wrap;margin-top:8px">${[["promotion","Promotion","congratulations email"],["change","Position change / transfer","information email"],["correction","Correction","typo fix — no email"]].map(([v, l, h]) => `<label class="chk"><input type="radio" name="careerKind" value="${v}" ${dv(k,"careerKind","") === v ? "checked" : ""}><span><b>${l}</b><br><span class="small muted">${h}</span></span></label>`).join("")}
+        <label class="f" style="max-width:180px"><span>Effective from</span><input type="date" name="careerFrom" value="${esc(dv(k,"careerFrom",today()))}"></label></div>
+      <small class="muted">Recorded in the employee's history. The email goes only to ${esc(first(e0.id))} and never mentions salary.</small></div>` : ""}${orgSelect(k,"office","Office","offices",base.office)}
     <label class="f"><span>Working hours</span><select name="workMode"><option value="" ${!dv(k,"workMode",base.workMode||"")?"selected":""}>Follow the office${dv(k,"office",base.office||"") ? ` (${offSched(dv(k,"office",base.office||"")).mode === "shift" ? "shifts" : `office hours ${schedFor({office:dv(k,"office",base.office||"")}).start}–${schedFor({office:dv(k,"office",base.office||"")}).end}`})` : ""}</option><option value="office" ${dv(k,"workMode",base.workMode||"")==="office"?"selected":""}>Office hours</option><option value="shift" ${dv(k,"workMode",base.workMode||"")==="shift"?"selected":""}>Shifts (roster)</option></select></label>
     <label class="f"><span>Public holidays</span><select name="holCal">${Object.entries(HCAL).map(([c, l]) => `<option value="${c}" ${(dv(k,"holCal",base.holCal||"ID")) === c ? "selected" : ""}>${l} (${c})</option>`).join("")}</select><small>Which country's public holidays count as days off for this person.</small></label>
     <label class="f"><span>Direct supervisor</span><select name="supervisorId"><option value="">None</option>${E().filter(x => x.id !== e0?.id).map(x => `<option value="${x.id}" ${dv(k,"supervisorId",base.supervisorId||"")===x.id?"selected":""}>${esc(x.name)} — ${esc(x.position)}</option>`).join("")}</select></label>
-    <label class="f"><span>Job level</span><select name="jobLevel"><option value="">Select job level</option>${[...new Set(JOBS().map(j => j.name).concat(base.jobLevel ? [base.jobLevel] : []))].map(j => `<option ${dv(k,"jobLevel",base.jobLevel||"")===j?"selected":""}>${esc(j)}</option>`).join("")}</select><small>Job levels and their access are managed in Settings → Organization.</small></label>
+    <label class="f"><span>Job level</span><select name="jobLevel" data-rerender="1"><option value="">Select job level</option>${[...new Set(JOBS().map(j => j.name).concat(base.jobLevel ? [base.jobLevel] : []))].map(j => `<option ${dv(k,"jobLevel",base.jobLevel||"")===j?"selected":""}>${esc(j)}</option>`).join("")}</select><small>Job levels and their access are managed in Settings → Organization.</small></label>
     ${isHR() ? `<label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="payroll" ${dv(k,"payroll",!!base.payroll)?"checked":""}><span><b>Payroll access</b><br><span class="small muted">Finance: uploads salary data and publishes payslips. Sees salaries, not other confidential HR data.</span></span></label>` : ""}
     ${isAdmin() ? `<label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="hrAdmin" ${dv(k,"hrAdmin",base.role==="hrd")?"checked":""}><span><b>HRD access</b><br><span class="small muted">Manages employees, quotas, recruitment, attendance and HR settings.</span></span></label>`
       : `<div class="f"><span>System access</span><span class="small muted" style="padding-top:8px">${base.role==="hrd" ? "HRD access" : "Standard"} · only Admin can change this</span></div>`}
@@ -4879,6 +4893,15 @@ async function saveEmp(){
   if(isHR()) e.payroll = !!dv(k,"payroll",!!base.payroll);
   e.role = roleFor(e.jobLevel, isAdmin() ? !!dv(k,"hrAdmin",base.role==="hrd") : base.role === "hrd");
   if(!e.jobLevel){ S.ui.empErr = "Choose a job level."; render(); return; }
+  /* promotion / position change (4.34): HR says what kind of change it is; recorded in careerLog + timeline, the employee is emailed (no salary) */
+  let career = null;
+  if(e0 && isHR() && (e.position !== (e0.position || "") || e.jobLevel !== (e0.jobLevel || ""))){
+    const kind = dv(k,"careerKind",""), from = dv(k,"careerFrom",today());
+    if(!kind){ S.ui.empErr = "The position or job level changed — choose Promotion, Position change or Correction below the Position field."; render(); return; }
+    if(kind !== "correction"){ career = {id:uid("c"), date:/^\d{4}-\d{2}-\d{2}$/.test(from) ? from : today(), kind, from:{position:e0.position || "", jobLevel:e0.jobLevel || ""}, to:{position:e.position, jobLevel:e.jobLevel}, by:S.realEmpId || S.me};
+      e.careerLog = (e.careerLog || []).concat([career]);
+      e.notes = (e.notes || []).concat([{id:uid("n"), date:career.date, kind:"Career", by:career.by, text:`${kind === "promotion" ? "Promotion" : "Position change"}: ${career.from.position || "—"} (${career.from.jobLevel || "—"}) → ${career.to.position || "—"} (${career.to.jobLevel || "—"}), effective ${fmt(career.date)}.`}]); }
+  }
   if(e.status !== "Resigned"){ e.exitDate = ""; e.exitReason = ""; } else if(!e.exitDate){ S.ui.empErr = "Add the last working day for a resigned employee."; render(); return; }
   e.supervisorId = e.supervisorId || null;
   if(!e.name || !e.position || !e.joinDate || !e.office || !e.division){ S.ui.empErr = "Name, position, division, office and join date are required."; render(); return; }
@@ -4914,6 +4937,12 @@ async function saveEmp(){
     await store.put("employees", e);
     audit(e0 ? "employee_updated" : fromCand ? "employee_hired" : "employee_created", `${e.empNo} ${e.name}`, e0 ? "changed: " + changed.join(", ") + (shifted ? ` · contract moved: ${shifted}` : "") : "");
     if(fromCand){ const c = clone(fromCand); c.stage = "hired"; c.employeeId = e.id; await store.put("candidates", c); }
+    if(career){ const pro = career.kind === "promotion", lv = career.from.jobLevel !== career.to.jobLevel;
+      await notify(e.id, pro ? "Congratulations on your promotion!" : "Your position has been updated", `${career.to.position}${lv ? ` · ${career.to.jobLevel}` : ""} · from ${fmt(career.date)}`, "profile", e.id, "career",
+        {heading:pro ? `Congratulations on your promotion, ${e.nickname || first(e.id)}!` : "Your position has been updated",
+         intro:pro ? `We're pleased to let you know that you have been promoted to ${career.to.position}${lv ? ` (${career.to.jobLevel})` : ""}, effective ${fmt(career.date)}. Thank you for your hard work and dedication — we're proud to have you on the team and look forward to your continued success.` : `This is to let you know that your position has changed to ${career.to.position}${lv ? ` (${career.to.jobLevel})` : ""}, effective ${fmt(career.date)}. If you have any questions, please contact HRD.`,
+         rows:[["Previous position", `${career.from.position || "—"}${lv ? ` (${career.from.jobLevel || "—"})` : ""}`], ["New position", `${career.to.position || "—"}${lv ? ` (${career.to.jobLevel || "—"})` : ""}`], ["Effective from", fmt(career.date)]].concat(divOf(e) ? [["Division", divOf(e)]] : []),
+         tone:"ok", cta:{label:"Open my profile", go:"profile", ref:e.id}}); }
     if(!e0 && e.supervisorId) await notify(e.supervisorId, `New team member: ${e.name}`, `${e.position} · starts ${fmt(e.joinDate)}`, "profile", e.id, "team_member",
       {heading:`${e.name} is joining your team`, intro:`${e.name} was added to the HRM with you as their direct supervisor.`, rows:[["Position", e.position || "—"], ["Division", divOf(e) || "—"], ["Office", e.office || "—"], ["Start date", fmt(e.joinDate)]], tone:"ok", cta:{label:"View profile", go:"profile", ref:e.id}});
   }, fromCand ? `${e.name} hired as ${e.empNo}.` : `${e.name} saved.`);
