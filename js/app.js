@@ -443,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.42", SCHEMA = 2;
+const APP_VERSION = "4.42.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3013,7 +3013,7 @@ async function salTemplate(){
     const ws = X.utils.aoa_to_sheet([head].concat(rows)); ws["!cols"] = head.map(h => ({wch:Math.max(14, h.length + 4)}));
     X.utils.book_append_sheet(wb, ws, "Salaries");
     X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([["Salaries — how to fill"],[""],["• One row per employee; Employee ID must match the HRM. Name and PT are for your information."],["• Amounts in Rupiah: 4500000, 4.500.000 or Rp 4.500.000."],["• Effective from: the date the salary starts (DD/MM/YYYY). Empty = the start of the current contract."],["• Leave the amounts empty to skip a person. Confidential: only HRD, Finance and the GM see salaries."]]), "How to use");
-    await download(`ONEderland_Salaries_${today()}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"})); }
+    await download(`ONEderland_Basic_Salary_Transport_${today()}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"})); }
   catch(e){ toast("The template couldn't be created."); }
 }
 async function salRead(file){
@@ -4338,7 +4338,7 @@ async function payTemplate(){
       ["• Overtime is filled in by Finance by hand (the HRM doesn't calculate overtime)."],
       ["• Uploading for a month: the month in cell B1 is used (you can still change it before publishing)."]]);
     help["!cols"] = [{wch:120}]; X.utils.book_append_sheet(wb, help, "How to use");
-    await download(`ONEderland_Salary_${ym}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"}));
+    await download(`ONEderland_Payroll_${ym}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"}));
     toast(`Salary sheet for ${periodLabel(ym)} — ${list.length} employee${list.length === 1 ? "" : "s"}.`); }
   catch(e){ toast("The template couldn't be created."); }
 }
