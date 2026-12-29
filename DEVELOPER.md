@@ -217,3 +217,9 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 
 ### v4.38.4 — role report by position
 - Settings → Review templates → Salary maps **positions** (from the employee profiles, `rrPositions`) to role reports: `config.rrMapPos[rrKey(position)][t]`. `rrDefaultRoles` uses the position map first, the old division map (`rrMap`) only as a fallback.
+
+## v4.39 — employee status: Active / Resigned only
+- `e.status` is only "Active" or "Resigned". Being on probation comes from the contract: `onProb(e)` = an unconfirmed probation period
+  (`inProb`) or an old-style "Probation" contract that hasn't ended. `stPill(e)` renders Active + a Probation badge; `empSt(e)` maps old
+  "Probation" records to Active (forms, export). Import maps "probation" to Active.
+- Dashboard / team counts, review recommendations and the no-supervisor warning use `onProb`. Review scheduling already used the contract.

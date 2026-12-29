@@ -214,7 +214,7 @@ function balance(eid, type){
 const has = v => v !== undefined && v !== null && v !== "";
 /* contract types (4.32): Internship (no leave quota — Unpaid Leave only), PKWT and PKWTT, each with or without a probation period
    inside the contract: contract.prob = months, contract.probEnd = last day. The contract still counts from its start.
-   During probation: status "Probation", Unpaid Leave only (contract.quotaPending), the Initial / Mid / Final reviews. HR confirms
+   During probation: a Probation badge (status stays Active), Unpaid Leave only (contract.quotaPending), the Initial / Mid / Final reviews. HR confirms
    (Final review "Confirm appointment" or the profile button) → status Active and the contract's leave quota is added.
    Contracts of the old type "Probation" keep working as before (a separate contract, then a new PKWT / PKWTT). */
 const CT_TYPES = ["Internship","PKWT","PKWTT"];
@@ -225,6 +225,11 @@ const noQuota = t => t === "Internship" || t === "SPK";
 const ctDays = t => t === "PKWTT" ? 0 : t === "SPK" ? 182 : t === "Internship" || t === "Probation" ? 90 : 365;
 const probEndOf = (start, m) => m ? addDays(addMonths(start, m), -1) : null;
 const inProb = e => !!e?.contract?.probEnd && !e.contract.probDone;
+/* 4.39: the employee status is only Active or Resigned; "on probation" comes from the contract (a probation period not yet confirmed,
+   or an old-style "Probation" contract that hasn't ended). Old records with status "Probation" read as Active. */
+const onProb = e => !!e && e.status !== "Resigned" && (inProb(e) || (e.contract?.type === "Probation" && (!e.contract.end || e.contract.end >= today())));
+const empSt = e => e?.status === "Resigned" ? "Resigned" : "Active";
+const stPill = e => e?.status === "Resigned" ? `<span class="pill p-cancelled">Resigned</span>` : `<span class="pill p-active">Active</span>${onProb(e) ? ` <span class="pill p-info">Probation</span>` : ""}`;
 const grantDays = (t, e, ctype) => noQuota(ctype) ? 0 : ctype === "Probation" ? Number(t.probation) || 0 : Number(holCal(e) === "AU" && has(t.au) ? t.au : ctype === "PKWTT" && has(t.pkwtt) ? t.pkwtt : t.renewal) || 0;
 const grantDefaults = (e, ctype) => Object.fromEntries(typesFor(e).filter(([k,t]) => t.track).map(([k,t]) => [k, grantDays(t, e, ctype)]));
 /* at a renewal, what is left of every quota type that isn't carried over (only Annual Leave is, by default) expires */
@@ -438,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.38.7", SCHEMA = 2;
+const APP_VERSION = "4.39", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -804,7 +809,7 @@ function sample(){
       {contracts:[C("Probation","PRB/ONE/2024/021","2024-11-18","2025-02-17"),C("PKWT","PKWT/ONE/2025/007","2025-02-18","2025-11-17"),C("PKWT","PKWT/ONE/2025/021","2025-11-18","2026-11-17")]}),
     em("e04","ONE-0009","Gede Saputra","M","Strategy Lead","Strategy & Growth","supervisor","e01","2019-05-06","Active",C("PKWTT","PKWTT/ONE/2020/009","2020-05-06")),
     em("e05","ONE-0017","Nadia Kurnia","F","Growth Analyst","Strategy & Growth","employee","e04","2023-01-09","Active",C("PKWT","PKWT/ONE/2025/012","2025-07-01","2027-06-30")),
-    em("e06","ONE-0031","Komang Wira","M","Marketing Associate","Strategy & Growth","employee","e04","2026-08-17","Probation",C("Probation","PRB/ONE/2026/031","2026-08-17","2026-11-16"),
+    em("e06","ONE-0031","Komang Wira","M","Marketing Associate","Strategy & Growth","employee","e04","2026-08-17","Active",C("Probation","PRB/ONE/2026/031","2026-08-17","2026-11-16"),
       {notes:[
         {id:"n1",date:"2026-08-21",kind:"Training",by:"e02",text:"Completed onboarding week: company policies, HRM tools and brand guidelines."},
         {id:"n2",date:"2026-09-04",kind:"Training",by:"e04",text:"Product knowledge training. Quiz score 85/100. Strong on positioning, still learning pricing tiers."},
@@ -817,7 +822,7 @@ function sample(){
     em("e11","ONE-0022","Wayan Darma","M","Operations Staff","Operations","employee","e07","2024-01-08","Resigned",C("PKWT","PKWT/ONE/2025/002","2025-01-08","2026-07-31"),{exitDate:"2026-07-31",exitReason:"Resigned — joined another company"}),
     em("e12","ONE-0029","Kadek Ayu Pratiwi","F","Operations Staff","Operations","employee","e07","2026-05-04","Active",C("PKWT","PKWT/ONE/2026/029","2026-08-03","2027-08-02"),
       {contracts:[C("Probation","PRB/ONE/2026/029","2026-05-04","2026-08-02"),C("PKWT","PKWT/ONE/2026/029","2026-08-03","2027-08-02")]}),
-    em("e13","ONE-0032","Rizky Hidayat","M","Finance Staff","Finance","employee","e09","2026-09-14","Probation",C("Probation","PRB/ONE/2026/032","2026-09-14","2026-12-13")),
+    em("e13","ONE-0032","Rizky Hidayat","M","Finance Staff","Finance","employee","e09","2026-09-14","Active",C("Probation","PRB/ONE/2026/032","2026-09-14","2026-12-13")),
     em("e14","ONE-0027","Agung Wirawan","M","Content Specialist","Strategy & Growth","employee","e04","2025-10-27","Active",C("PKWT","PKWT/ONE/2026/004","2026-01-26","2027-01-25"),
       {contracts:[C("Probation","PRB/ONE/2025/027","2025-10-27","2026-01-25"),C("PKWT","PKWT/ONE/2026/004","2026-01-26","2027-01-25")]}),
     em("e15","ONE-0019","Yudi Kurniawan","M","Finance Staff","Finance","employee","e09","2023-03-06","Resigned",C("PKWT","PKWT/ONE/2025/005","2025-03-06","2026-02-27"),{exitDate:"2026-02-27",exitReason:"Contract not renewed"})
@@ -1193,7 +1198,7 @@ function vDashboard(){
     ${kpi("Active employees", H.act.length, `<span class="up">+${H.hires12.length}</span> joined · <span class="down">−${H.exits12.length}</span> left (12 mo)`)}
     ${kpi("New hires "+t.slice(0,4), H.hiresYTD.length, H.upcoming.length ? `${H.upcoming.length} starting soon` : "Year to date")}
     ${kpi("Turnover rate", H.turnover.toFixed(1)+"%", `${H.exits12.length} exit(s), last 12 months`)}
-    ${kpi("Average tenure", yrsMo(H.tenureAvg), `${H.act.filter(e => e.status === "Probation").length} on probation`)}
+    ${kpi("Average tenure", yrsMo(H.tenureAvg), `${H.act.filter(onProb).length} on probation`)}
     ${kpi("Open positions", positions.length, `${openPos.reduce((n, p) => n + (Number(p.applicants)||0), 0) || pipeline.length} ${openPos.length ? "applicants" : "candidates in pipeline"}`)}
     ${kpi("Contracts ending", ending.length, `next ${cfg().contractFlagMonths ?? 6} months`, ending.length ? "warn" : "")}
   </div>`;
@@ -1202,10 +1207,10 @@ function vDashboard(){
       ${H.tr.map(x => `<div class="tcol ${x.now?"now":""}" title="${x.m} ${x.y}: ${x.v} employees, ${x.hires} joined, ${x.exits} left"><span class="tv num">${x.v}</span><span class="tb"><i style="height:${x.v/max*100}%"></i></span><span class="tm">${x.m}</span><span class="tx">${x.hires?`<em class="up">+${x.hires}</em>`:""}${x.exits?`<em class="down">−${x.exits}</em>`:""}</span></div>`).join("")}
     </div><div class="card-b small muted" style="padding-top:0">Employees at month end. Green and red marks show joiners and leavers in that month.</div>`,
     `<span class="tag">Last 12 months</span>`);
-  const st = s => H.act.filter(e => (e.contract?.type || "") === s && e.status !== "Probation").length;   // people in probation are counted once, under Probation
+  const st = s => H.act.filter(e => (e.contract?.type || "") === s && !onProb(e)).length;   // people in probation are counted once, under Probation
   const tb = [["< 1 year",0,12],["1–3 years",12,36],["3–5 years",36,60],["5+ years",60,1e9]].map(([l,a,b]) => [l, H.act.filter(e => { const mo = months(e.joinDate); return mo >= a && mo < b; }).length]);
   const comp = card("Workforce composition", "users", "c4", `<div class="card-b stack">
-      <div><h3 class="sub">Employment status</h3>${stackbar([["Permanent (PKWTT)", st("PKWTT"), "var(--t1f)"], ["Contract (PKWT)", st("PKWT"), "var(--t2f)"], ["Probation", H.act.filter(e => e.status === "Probation").length, "var(--t4f)"], ["Internship", st("Internship"), "var(--t5f, #8b8fa3)"]])}</div>
+      <div><h3 class="sub">Employment status</h3>${stackbar([["Permanent (PKWTT)", st("PKWTT"), "var(--t1f)"], ["Contract (PKWT)", st("PKWT"), "var(--t2f)"], ["Probation", H.act.filter(onProb).length, "var(--t4f)"], ["Internship", st("Internship"), "var(--t5f, #8b8fa3)"]])}</div>
       <div><h3 class="sub">Gender</h3>${stackbar([["Female", H.act.filter(e => e.gender === "F").length, "var(--t6f)"], ["Male", H.act.filter(e => e.gender === "M").length, "var(--t1f)"], ["Not set", H.act.filter(e => !e.gender).length, "var(--off)"]].filter(p => p[1] || p[0] !== "Not set"))}</div>
       <div><h3 class="sub">Length of service</h3>${hbars(tb, Math.max(...tb.map(x => x[1]), 1))}</div></div>`);
   const divs = Object.entries(H.act.reduce((o,e) => { const k = e.division || "Unassigned"; o[k] = (o[k]||0) + 1; return o; }, {})).sort((a,b) => b[1] - a[1]);
@@ -1238,12 +1243,12 @@ function vDashLead(m){
   const pendRev = tasks.reduce((s,k) => s + k.memberIds.length - k.done.length, 0);
   const lastScore = id => { const r = S.D.reviews.filter(x => x.empId === id).sort((a,b) => b.submittedAt.localeCompare(a.submittedAt))[0]; return r ? Number(r.overall).toFixed(1) : "—"; };
   const actions = `${tasks.length ? `<button class="btn" type="button" data-act="go" data-v="reviews">${ic("star")}Write reviews</button>` : ""}<button class="btn pri" type="button" data-act="go" data-v="approvals">${ic("check")}Approvals${pendingFor(m.id).length?` · ${pendingFor(m.id).length}`:""}</button>`;
-  const kpis = `<div class="grid kpis k4">${kpi("Team members", team.length, `${team.filter(e => e.status === "Probation").length} on probation`)}
+  const kpis = `<div class="grid kpis k4">${kpi("Team members", team.length, `${team.filter(onProb).length} on probation`)}
     ${kpi("Average tenure", yrsMo(team.length ? team.reduce((s,e) => s + months(e.joinDate), 0)/team.length : 0), divOf(m))}
     ${kpi("Reviews to write", pendRev, tasks.length ? `due ${fmt(tasks.map(k => k.due).sort()[0])}` : "No open tasks", pendRev ? "warn" : "")}
     ${kpi("Approvals waiting", pendingFor(m.id).length, "time off & WFH", pendingFor(m.id).length ? "warn" : "")}</div>`;
   const tbl = card("My team", "users", "c1", team.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Member</th><th>Status</th><th>Contract</th><th>Tenure</th><th class="r">Last review</th></tr></thead><tbody>
-      ${team.map(e => { const cs = contractState(e.contract); return `<tr class="click" data-act="open-emp" data-id="${e.id}"><td class="wide">${who(e.id, e.position)}</td><td data-l="Status"><span class="pill ${e.status==="Probation"?"p-info":"p-active"}">${esc(e.status)}</span></td>
+      ${team.map(e => { const cs = contractState(e.contract); return `<tr class="click" data-act="open-emp" data-id="${e.id}"><td class="wide">${who(e.id, e.position)}</td><td data-l="Status">${stPill(e)}</td>
         <td data-l="Contract"><span class="pill p-${cs.k}">${esc(e.contract?.type||"")} · ${esc(cs.t)}</span></td><td data-l="Tenure">${tenure(e.joinDate)}</td><td data-l="Last review" class="r num">${lastScore(e.id)}</td></tr>`; }).join("")}</tbody></table></div>`
     : `<div class="empty">No direct reports yet.</div>`);
   return dashHead(m, actions) + myShiftCard(m) + annWidget(2) + kpis + todayStrip(team) +
@@ -1522,7 +1527,7 @@ function vDirectory(){
     <label class="chk"><input type="checkbox" id="dformer" ${S.ui.dformer?"checked":""}><span>Show former employees</span></label></div></div>
     <div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>ID</th><th>PT</th><th>Position</th><th>Division</th><th>Office</th><th>Status</th>${isMgmt()?"<th>Contract</th>":""}<th class="r"></th></tr></thead><tbody>
     ${list.map(e => { const cs = contractState(e.contract); return `<tr class="click" data-act="open-emp" data-id="${e.id}"><td class="wide">${who(e.id, jobOf(e))}</td><td data-l="ID" class="nw">${esc(e.empNo)}</td><td data-l="PT">${coTag(e) || `<span class="small muted">—</span>`}</td><td data-l="Position">${esc(e.position || "—")}<span class="small muted" style="display:block">${esc(jobOf(e))}</span></td><td data-l="Division">${esc(e.division||"—")}</td><td data-l="Office">${esc(e.office||"—")}</td>
-      <td data-l="Status"><span class="pill ${e.status==="Resigned"?"p-cancelled":e.status==="Probation"?"p-info":"p-active"}">${esc(e.status)}</span></td>
+      <td data-l="Status">${stPill(e)}</td>
       ${isMgmt()?`<td data-l="Contract"><span class="pill p-${cs.k}">${esc(e.contract?.type||"")} · ${esc(cs.t)}</span></td>`:""}<td class="r"><button class="btn link" type="button" data-act="open-emp" data-id="${e.id}">Profile</button></td></tr>`; }).join("") || `<tr><td colspan="7"><div class="empty">No employees match.</div></td></tr>`}
     </tbody></table></div></section>`;
 }
@@ -1535,7 +1540,7 @@ function vMyTeam(){
   const row = e => { const a = away(e.id), sub = reports(e.id).length;
     return `<tr class="click" data-act="open-emp" data-id="${e.id}"><td class="wide">${who(e.id, e.position || "")}</td><td data-l="ID" class="nw">${esc(e.empNo)}</td><td data-l="Division">${esc(e.division||"—")}</td><td data-l="Office">${esc(e.office||"—")}</td>
       <td data-l="Today">${a ? `<span class="pill ${a.kind==="wfh"?"p-info":"p-pending"}">${a.kind==="wfh" ? "WFH" : "On leave"} · until ${fmt(a.end)}</span>` : `<span class="pill p-active">In office</span>`}</td>
-      <td data-l="Status"><span class="pill ${e.status==="Probation"?"p-info":"p-active"}">${esc(e.status)}</span>${sub ? ` <span class="small muted">· leads ${sub}</span>` : ""}</td>
+      <td data-l="Status">${stPill(e)}${sub ? ` <span class="small muted">· leads ${sub}</span>` : ""}</td>
       <td class="r"><button class="btn link" type="button" data-act="open-emp" data-id="${e.id}">Profile</button></td></tr>`; };
   // groups: my direct reports first, then each supervisor under me with their own people
   const leads = [m.id, ...all.filter(e => reports(e.id).length).map(e => e.id)];
@@ -1563,7 +1568,7 @@ function vProfile(){
   <section class="card"><div class="card-b row" style="gap:20px;align-items:center"><div class="avwrap">${av(e.id,"lg")}${canEditPhoto(e.id) ? `<label class="avbtn" title="Change photo"><input type="file" accept="image/*" data-photo="${e.id}" aria-label="Change profile photo">${ic("edit")}</label>` : ""}
       ${canEditPhoto(e.id) && e.photo ? `<button class="btn link small" type="button" data-act="photo-del" data-id="${e.id}" style="display:block;margin:6px auto 0">Remove</button>` : ""}</div>
     <div style="flex:1;min-width:220px"><h1>${esc(e.name)}${e.nickname ? ` <span class="muted" style="font-weight:400">“${esc(e.nickname)}”</span>` : ""}</h1><p class="muted">${esc(e.position)} · ${esc(divOf(e))}${e.office ? ` · ${ic("pinmap","inline")} ${esc(e.office)}` : ""}</p>
-      <div class="row" style="gap:8px;margin-top:10px"><span class="tag">${esc(e.empNo)}</span>${coOf(e) ? `<span class="tag" title="Company">${esc(coOf(e).name)}</span>` : ""}<span class="pill ${e.status==="Probation"?"p-info":e.status==="Resigned"?"p-cancelled":"p-active"}">${esc(e.status)}</span><span class="tag">${esc(jobOf(e))}</span>${e.role==="hrd"?`<span class="tag">HRD admin</span>`:""}${priv?`<span class="pill p-${cs.k}">${esc(e.contract?.type||"")} · ${esc(cs.t)}</span>`:""}</div></div>
+      <div class="row" style="gap:8px;margin-top:10px"><span class="tag">${esc(e.empNo)}</span>${coOf(e) ? `<span class="tag" title="Company">${esc(coOf(e).name)}</span>` : ""}${stPill(e)}<span class="tag">${esc(jobOf(e))}</span>${e.role==="hrd"?`<span class="tag">HRD admin</span>`:""}${priv?`<span class="pill p-${cs.k}">${esc(e.contract?.type||"")} · ${esc(cs.t)}</span>`:""}</div></div>
     <div class="row">${isHR() && !e.system ? `<span class="pill ${inviteState(e)[1]}" title="HRM account">${esc(inviteState(e)[0])}</span>${canInvite(e) ? `<button class="btn" type="button" data-act="invite" data-id="${e.id}">${ic("mail")}${e.invitedAt ? "Resend invitation" : "Send invitation"}</button>` : ""}` : ""}
       ${isHR() ? `<button class="btn" type="button" data-act="emp-edit" data-id="${e.id}">${ic("edit")}Edit</button>` : ""}
       ${realAdmin() && !e.system && e.id !== S.realEmpId ? `<button class="btn bad" type="button" data-act="emp-delete" data-id="${e.id}" title="Delete this employee permanently">${ic("trash")}Delete</button>` : ""}
@@ -1849,7 +1854,7 @@ function mTask(){
     <label class="f"><span>Supervisor (reviewer)</span><select name="supervisorId" data-rerender="1">${sups.map(e => `<option value="${e.id}" ${sid===e.id?"selected":""}>${esc(e.name)} — ${esc(divOf(e))}</option>`).join("")}</select></label>
     <label class="f"><span>Due date</span><input type="date" name="due" value="${esc(dv(k,"due",addDays(today(),14)))}"></label></div>
     <fieldset class="f" style="border:0;padding:0;margin:0"><legend style="font-size:.8rem;font-weight:600;color:var(--ink2);margin-bottom:6px">Team members to review</legend>
-      <div class="stack" style="gap:8px">${team.length ? team.map(e => `<label class="chk"><input type="checkbox" name="members" data-multi="1" value="${e.id}" ${members.includes(e.id)?"checked":""}><span>${esc(e.name)} <span class="muted">· ${esc(e.position)}${e.status==="Probation"?" · probation":""}</span></span></label>`).join("") : `<span class="muted">This supervisor has no direct reports.</span>`}</div></fieldset>
+      <div class="stack" style="gap:8px">${team.length ? team.map(e => `<label class="chk"><input type="checkbox" name="members" data-multi="1" value="${e.id}" ${members.includes(e.id)?"checked":""}><span>${esc(e.name)} <span class="muted">· ${esc(e.position)}${onProb(e)?" · probation":""}</span></span></label>`).join("") : `<span class="muted">This supervisor has no direct reports.</span>`}</div></fieldset>
     <label class="f"><span>Message to supervisor</span><textarea name="message" placeholder="e.g. Please focus on goals for next quarter.">${esc(dv(k,"message",""))}</textarea></label>
     <label class="chk"><input type="checkbox" name="email" ${dv(k,"email", !!cfg().email?.onTask)?"checked":""}><span>Also email ${esc(s?.name||"the supervisor")} at <b>${esc(s?.email||"no email on file")}</b>.</span></label>
     ${S.ui.taskErr ? `<ul class="errs"><li>${esc(S.ui.taskErr)}</li></ul>` : ""}
@@ -1879,7 +1884,7 @@ function mReview(){
   const t = S.D.tasks.find(x => x.id === S.modal.task), e = emp(S.modal.emp); if(!t || !e) return `<div class="md-b">Task not found.</div>`;
   const k = `rv-${t.id}-${e.id}`, crit = cfg().criteria || [];
   const scores = crit.map(c => Number(dv(k, "s:"+c, 0))), filled = scores.filter(Boolean), avg = filled.length ? filled.reduce((a,b)=>a+b,0)/filled.length : 0;
-  const recs = e.status === "Probation" || t.kind === "Probation" ? RECS : RECS.slice(0,3);
+  const recs = onProb(e) || t.kind === "Probation" ? RECS : RECS.slice(0,3);
   return `<form data-draft="${k}" data-submit="review" novalidate><div class="md-h">${av(e.id)}<h2>${esc(e.name)}<br><span class="small muted" style="font-family:var(--f-body);font-weight:500">${esc(t.title)} · ${esc(t.period)}</span></h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b">
     <div class="note">${ic("info")}<div>Rate 1 (poor) to 5 (outstanding). The review is saved to ${esc(first(e.id))}'s profile and is visible only to them, you, HRD and the General Manager.</div></div>
@@ -1898,7 +1903,7 @@ async function saveReview(){
   const k = `rv-${t0.id}-${e.id}`, crit = cfg().criteria || [], scores = {};
   for(const c of crit){ const v = Number(dv(k,"s:"+c,0)); if(!v){ S.ui.rvErr = `Give a score for “${c}”.`; render(); return; } scores[c] = v; }
   if(!(dv(k,"strengths","")||"").trim() || !(dv(k,"improvements","")||"").trim()){ S.ui.rvErr = "Write the strengths and areas to improve."; render(); return; }
-  const recs = e.status === "Probation" || t0.kind === "Probation" ? RECS : RECS.slice(0,3);
+  const recs = onProb(e) || t0.kind === "Probation" ? RECS : RECS.slice(0,3);
   const vals = Object.values(scores), overall = Math.round(vals.reduce((a,b)=>a+b,0)/vals.length*10)/10;
   const rv = {id:uid("v"), taskId:t0.id, empId:e.id, reviewerId:S.me, period:t0.period, scores, overall, recommendation:dv(k,"recommendation",recs[1]),
     strengths:dv(k,"strengths","").trim(), improvements:dv(k,"improvements","").trim(), goals:(dv(k,"goals","")||"").trim(), submittedAt:new Date().toISOString()};
@@ -2007,7 +2012,7 @@ function apPlan(){
     if(c.probEnd && !c.probDone){
       const j = c.start || e.joinDate, pd = probDays();
       for(const st of ["initial","mid","final"]){ const due = addDays(j, pd[st]); out.push(Object.assign({id:`${e.id}-prob-${st}`, kind:"probation", stage:st, cycle:j, opensAt:st === "initial" ? j : addDays(due, -7), due}, base)); }
-    } else if(e.status === "Probation" || c.type === "Probation"){
+    } else if(c.type === "Probation"){
       const j = e.joinDate, pd = probDays();   // fixed days after joining (default +8 / +38 / +80); the task opens a week before
       for(const st of ["initial","mid","final"]){ const due = addDays(j, pd[st]); out.push(Object.assign({id:`${e.id}-prob-${st}`, kind:"probation", stage:st, cycle:j, opensAt:st === "initial" ? j : addDays(due, -7), due}, base)); }
       continue;
@@ -2090,7 +2095,7 @@ function apProbationPipe(empId){
 /* profile → Performance */
 function apProfile(e){
   const list = apAll().filter(a => a.empId === e.id).sort((a, b) => b.due.localeCompare(a.due));
-  if(!list.length) return isMgmt() && e.status === "Probation" && !e.supervisorId ? `<div class="note warn">${ic("alert")}<div>${esc(first(e.id))} is on probation but has no direct supervisor, so the probation reviews can't be assigned. Set a supervisor on the profile.</div></div>` : "";
+  if(!list.length) return isMgmt() && onProb(e) && !e.supervisorId ? `<div class="note warn">${ic("alert")}<div>${esc(first(e.id))} is on probation but has no direct supervisor, so the probation reviews can't be assigned. Set a supervisor on the profile.</div></div>` : "";
   const prob = list.filter(a => a.kind === "probation"), perf = list.filter(a => a.kind !== "probation");
   return `${prob.length ? `<section class="card"><div class="card-h"><span class="tile c4">${ic("star")}</span><h2>Probation pipeline</h2><span class="tag">joined ${fmt(e.joinDate)}</span></div><div class="card-b">${apProbationPipe(e.id)}</div></section>` : ""}
     ${perf.length ? `<section class="card"><div class="card-h"><span class="tile c4">${ic("chart")}</span><h2>Performance reviews</h2></div>${apTable(perf, {emp:false})}</section>` : ""}`;
@@ -4548,7 +4553,7 @@ const TPL = [
   ["gender","Gender",0,"F or M"],["birthDate","Date of Birth",1,"DD/MM/YYYY — required for new employees (password of the payslip PDF)"],["position","Position",1,"Job title, e.g. Front Office Staff"],
   ["division","Division",1,"From the Divisions list"],["office","Office",1,"From the Offices list"],["jobLevel","Job Level",1,"From the Job Levels list"],
   ["supervisorNo","Supervisor Employee ID",0,"Employee ID of the direct supervisor"],["hrAdmin","HRD Admin",0,"Yes or No"],["joinDate","Join Date",1,"DD/MM/YYYY"],
-  ["status","Status",0,"Probation, Active or Resigned"],["ctype","Contract Type",0,"Probation, PKWT or PKWTT"],
+  ["status","Status",0,"Active or Resigned (probation follows the contract)"],["ctype","Contract Type",0,"Probation, PKWT or PKWTT"],
   ["cstart","Contract Start",0,"DD/MM/YYYY (default: join date)"],["cend","Contract End",0,"DD/MM/YYYY (empty for PKWTT)"],
   ["q:annual","Annual Leave Balance",0,"Days available now (optional)"],["q:sick","Sick Leave Balance",0,"Days available now (optional)"],
   ["attName","Attendance Machine Name",0,"Name exactly as it appears on the fingerprint machine, e.g. Siti. If it differs per machine, separate with commas."],
@@ -4559,7 +4564,7 @@ const canon = (list, v) => list.find(x => x.toLowerCase() === String(v).trim().t
 const dmyStr = s => s ? `${s.slice(8,10)}/${s.slice(5,7)}/${s.slice(0,4)}` : "";
 function tplRow(e){
   return [e.empNo, e.name, e.nickname||"", e.email||"", e.phone||"", e.gender||"", dmyStr(e.birthDate), e.position, divOf(e), e.office||"", jobOf(e),
-    e.supervisorId ? emp(e.supervisorId)?.empNo || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), e.status, e.contract?.type || "",
+    e.supervisorId ? emp(e.supervisorId)?.empNo || "" : "", e.role === "hrd" ? "Yes" : "No", dmyStr(e.joinDate), empSt(e), e.contract?.type || "",
     dmyStr(e.contract?.start), dmyStr(e.contract?.end), LT().annual?.track ? balance(e.id,"annual").avail : "", LT().sick?.track ? balance(e.id,"sick").avail : "", e.attName || "", coCode(e)].concat(PD_TPL.map(([k]) => pdVal(e, personalOf(e.id), k)));
 }
 async function downloadEmpTemplate(withData){
@@ -4567,7 +4572,7 @@ async function downloadEmpTemplate(withData){
   const head = TPL.map(c => c[1] + (c[2] ? " *" : ""));
   const sup = activeE().find(e => ["gm","supervisor"].includes(e.role));
   const rows = withData ? E().map(tplRow) : [
-    ["ONE-0101","Example Person One","One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Probation","Probation","03/11/2026","01/02/2027","","","Person One"],
+    ["ONE-0101","Example Person One","One","person.one@company.com","+62 812-0000-0001","F","14/02/1997","Front Office Staff",(cfg().divisions||[])[0]||"",(cfg().offices||[])[0]||"","Staff",sup?.empNo||"","No","03/11/2026","Active","Probation","03/11/2026","01/02/2027","","","Person One"],
     ["ONE-0102","Example Person Two","","person.two@company.com","+62 812-0000-0002","M","09/09/1990","Finance Supervisor",(cfg().divisions||[])[1]||"",(cfg().offices||[])[1]||"","Supervisor",sup?.empNo||"","No","01/06/2024","Active","PKWT","01/06/2026","31/05/2027","10","12","P. Two"]];
   const ws = X.utils.aoa_to_sheet([head].concat(rows));
   ws["!cols"] = TPL.map(c => ({wch: Math.max(14, c[1].length + 4)}));
@@ -4617,7 +4622,7 @@ function validateImport(){
     const gv = str("gender").toLowerCase(); o.gender = /^(f|female|p|perempuan|wanita|w)$/.test(gv) ? "F" : /^(m|male|l|laki.?laki|pria)$/.test(gv) ? "M" : ""; if(gv && !o.gender) o.warnings.push(`Gender “${str("gender")}” not recognised`);
     for(const k of ["birthDate","joinDate","cstart","cend"]){ const v = g(r,k); o[k] = v === "" ? "" : parseDateVal(v, true); if(v !== "" && !o[k]) (k === "joinDate" ? o.errors : o.warnings).push(`${TPL.find(c => c[0]===k)[1]} “${v}” isn't a valid date`); }
     for(const k of ["division","office","jobLevel"]){ const v = str(k); if(!v) continue; const c = canon(lists[k], v); if(c) o[k] = c; else if(I.addNew){ o[k] = v; adds[k].add(v); o.warnings.push(`New ${TPL.find(t => t[0]===k)[1].toLowerCase()} “${v}” will be added`); } else o.errors.push(`${TPL.find(t => t[0]===k)[1]} “${v}” isn't in Settings`); }
-    const sv = str("status").toLowerCase(); o.status = {probation:"Probation", active:"Active", aktif:"Active", resigned:"Resigned", keluar:"Resigned"}[sv] || ""; if(sv && !o.status) o.warnings.push(`Status “${str("status")}” not recognised`);
+    const sv = str("status").toLowerCase(); o.status = {probation:"Active", active:"Active", aktif:"Active", resigned:"Resigned", keluar:"Resigned"}[sv] || ""; if(sv && !o.status) o.warnings.push(`Status “${str("status")}” not recognised`);
     const cv = str("ctype").toLowerCase(); o.ctype = {probation:"Probation", percobaan:"Probation", pkwt:"PKWT", contract:"PKWT", kontrak:"PKWT", pkwtt:"PKWTT", permanent:"PKWTT", tetap:"PKWTT", internship:"Internship", intern:"Internship", magang:"Internship", spk:"SPK"}[cv] || ""; if(cv && !o.ctype) o.warnings.push(`Contract type “${str("ctype")}” not recognised`);
     const hv = str("hrAdmin").toLowerCase(); o.hrAdmin = hv === "" ? null : /^(y|yes|ya|true|1)$/.test(hv);
     if(o.hrAdmin != null && !realAdmin()){ if(o.hrAdmin) o.warnings.push("HRD access can only be granted by Admin — ignored"); o.hrAdmin = null; }
@@ -4635,7 +4640,7 @@ function validateImport(){
     if(!o.existing){
       o.ctype = o.ctype || "PKWT"; o.cstart = o.cstart || o.joinDate;
       if(o.ctype !== "PKWTT" && !o.cend && o.cstart){ o.cend = addDays(o.cstart, ctDays(o.ctype)); o.warnings.push(`Contract end set to ${fmt(o.cend)}`); }
-      o.status = o.status || (o.ctype === "Probation" ? "Probation" : "Active");
+      o.status = o.status || "Active";
     }
     if(o.cend && o.cstart && o.cend < o.cstart) o.errors.push("Contract end is before contract start");
     o.action = o.existing ? "update" : "new";
@@ -5032,7 +5037,7 @@ function joinShift(e0, nj){
 function mEmp(){
   const fromCand = S.modal.cand ? S.D.candidates.find(c => c.id === S.modal.cand) : null;
   const e0 = S.modal.id ? emp(S.modal.id) : null, isNew = !e0, k = "emp-" + (S.modal.id || S.modal.cand || "new");
-  const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", division:divOf(fromCand), gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Probation", companyId:"", empNo:""};
+  const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", division:divOf(fromCand), gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Active", companyId:"", empNo:""};
   if(isNew) base.empNo = nextEmpNo(dv(k,"companyId",""));
   const coV = dv(k,"companyId",base.companyId||"");
   const f = (n, l, type="text", cls="") => `<label class="f ${cls}"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k,n,base[n]||""))}"></label>`;
@@ -5061,7 +5066,7 @@ function mEmp(){
       : `<div class="f"><span>System access</span><span class="small muted" style="padding-top:8px">${base.role==="hrd" ? "HRD access" : "Standard"} · only Admin can change this</span></div>`}
     ${f("joinDate","Join date","date")}${f("birthDate","Date of birth","date")}
     ${(() => { const sh = joinShift(e0, dv(k,"joinDate",base.joinDate)); return sh ? `<label class="chk" style="grid-column:1/-1"><input type="checkbox" name="shiftContract" ${dv(k,"shiftContract",true)?"checked":""}><span>Also move the ${esc(e0.contract.type)} contract: start ${fmt(e0.contract.start)} → <b>${fmt(sh.start)}</b>${sh.end ? `, end ${fmt(e0.contract.end)} → <b>${fmt(sh.end)}</b>` : ""} (the contract started on the old join date)</span></label>` : ""; })()}
-    <label class="f"><span>Status</span><select name="status">${["Probation","Active","Resigned"].map(s => `<option ${dv(k,"status",base.status)===s?"selected":""}>${s}</option>`).join("")}</select></label>
+    <label class="f"><span>Status</span><select name="status">${["Active","Resigned"].map(s => `<option ${dv(k,"status",empSt(base))===s?"selected":""}>${s}</option>`).join("")}</select></label>
     ${dv(k,"status",base.status) === "Resigned" ? `${f("exitDate","Last working day","date")}<label class="f"><span>Exit reason</span><input type="text" name="exitReason" value="${esc(dv(k,"exitReason",base.exitReason||""))}" placeholder="e.g. Resigned, contract ended"></label>` : ""}</div>
     ${isNew ? `<div><h3 style="margin-bottom:10px">First contract</h3><div class="fields">
       <label class="f"><span>Contract type</span><select name="ctype">${ctTypesFor({companyId:dv(k,"companyId",base.companyId)}, ctype).map(t => `<option ${ctype===t?"selected":""}>${t}</option>`).join("")}</select></label>
@@ -5330,7 +5335,7 @@ async function saveEmp(){
   const fromCand = S.modal.cand ? S.D.candidates.find(c => c.id === S.modal.cand) : null, e0 = S.modal.id ? emp(S.modal.id) : null;
   if(e0 && staleRev(e0.id)) return;
   const k = "emp-" + (S.modal.id || S.modal.cand || "new");
-  const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", division:divOf(fromCand), gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Probation", companyId:"", empNo:""};
+  const base = e0 || {name:fromCand?.name||"", email:fromCand?.email||"", phone:fromCand?.phone||"", position:fromCand?.position||"", division:divOf(fromCand), gender:"", role:"employee", jobLevel:"Staff", supervisorId:"", joinDate:addDays(today(),7), status:"Active", companyId:"", empNo:""};
   if(!e0) base.empNo = nextEmpNo(dv(k,"companyId",""));
   const e = e0 ? clone(e0) : {id:uid("e"), contracts:[], notes:[]};
   for(const n of ["workMode","companyId","name","empNo","email","phone","gender","position","supervisorId","role","joinDate","birthDate","status","exitDate","exitReason","office","division","jobLevel","attName","nickname","holCal"]) e[n] = (dv(k,n,base[n]||"")||"").toString().trim();
@@ -5375,7 +5380,7 @@ async function saveEmp(){
   if(!e0){
     const ctype = dv(k,"ctype","PKWT"), cstart = dv(k,"cstart", e.joinDate), cend = ctype === "PKWTT" ? null : dv(k,"cend", addDays(cstart, ctDays(ctype)));
     const cprob = ctype === "PKWT" ? Number(dv(k,"cprob",3)) || 0 : 0;
-    const c = {type:ctype, no:(dv(k,"cno","")||"").trim(), start:cstart, end:cend}; if(cprob){ c.prob = cprob; c.probEnd = probEndOf(cstart, cprob); c.quotaPending = true; e.status = "Probation"; } else if(e.status === "Probation") e.status = "Active";   // the status follows the contract
+    const c = {type:ctype, no:(dv(k,"cno","")||"").trim(), start:cstart, end:cend}; if(cprob){ c.prob = cprob; c.probEnd = probEndOf(cstart, cprob); c.quotaPending = true; } if(e.status !== "Resigned") e.status = "Active";   // 4.39: probation is shown from the contract
     e.contract = c; e.contracts = [c];
     e.quotaLog = noQuota(ctype) || cprob ? [] : grantEntries(readGrants(e, k, ctype), `${ctype} contract — initial quota`, cstart);
     e.notes = [{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`${fromCand ? `Hired through recruitment (${fromCand.source}).` : "Employee record created."} ${ctype} contract ${c.start ? "from "+fmt(c.start) : ""}${c.end ? " to "+fmt(c.end) : ""}.`}];
@@ -5443,7 +5448,7 @@ function mContract(){
     ${prob ? `<p class="small muted" style="margin:0">Probation until <b>${fmt(probEndOf(start, prob))}</b> · reviews on day ${probDays().initial}, ${probDays().mid} and ${probDays().final}.</p>` : ""}
     ${seeSalary() ? (() => { const cur = salaryAt(e.id, today()); return `<div class="fields"><label class="f"><span>Basic salary (Rp)</span><input type="text" inputmode="numeric" name="salBasic" placeholder="e.g. 4500000" value="${esc(dv(k,"salBasic", cur?.basic ?? ""))}"><small>Confidential — only HRD, Finance and the GM see it. Year 1 of this contract; later years come from the salary review.</small></label>
       <label class="f"><span>Transport + phone (Rp)</span><input type="text" inputmode="numeric" name="salTransport" placeholder="e.g. 500000" value="${esc(dv(k,"salTransport", cur?.transport ?? ""))}"></label></div>`; })() : ""}
-    ${prob ? `<p class="small muted" style="margin:0">The status becomes <b>Probation</b> until HR confirms the probation.</p>` : `<label class="chk"><input type="checkbox" name="status" ${dv(k,"status",true)?"checked":""}><span>Set employee status to Active</span></label>`}
+    ${prob ? `<p class="small muted" style="margin:0">A <b>Probation</b> badge shows on the profile until HR confirms the probation.</p>` : `<label class="chk"><input type="checkbox" name="status" ${dv(k,"status",true)?"checked":""}><span>Set employee status to Active</span></label>`}
     ${noQuota(type) || prob ? noQuotaNote(type, prob) : grantFields(e, k, type)}
     ${dv(k,"grant",true) && (e.contracts || []).length ? (() => { const exp = expiring(e), carry = typesFor(e).filter(([x,t]) => t.track && t.carry).map(([x,t]) => [t.name, balance(e.id, x).avail]).filter(([, v]) => v > 0);
       return carry.length || exp.length ? `<div class="note">${ic("info")}<div>${carry.length ? `<b>Carried over:</b> ${carry.map(([n, v]) => `${esc(n)} ${v} day${v === 1 ? "" : "s"} left stay${v === 1 ? "s" : ""} and the new quota is added on top.`).join(" ")}` : ""}${exp.length ? `${carry.length ? "<br>" : ""}<b>Expire with this renewal:</b> ${exp.map(([x, v]) => `${esc(LT()[x].name)} ${v} day${v === 1 ? "" : "s"}`).join(", ")} (not carried over).` : ""}</div></div>` : ""; })() : ""}</div>
@@ -5475,7 +5480,7 @@ async function saveContract(){
   const gon = !!dv(k,"grant",true), exp = gon ? expiring(e) : [], at = c.start <= today() ? today() : c.start;
   const salB = seeSalary() ? rpIn(dv(k,"salBasic","")) : 0, salT = seeSalary() ? rpIn(dv(k,"salTransport","")) : 0;
   const x0 = exp.map(([t, v]) => ({id:uid("g"), date:at, type:t, delta:-v, reason:`Unused ${LT()[t].name} expired at contract renewal (not carried over)`, by:S.me}));
-  e.contract = c; e.contracts = (e.contracts||[]).concat([c]); if(prob) e.status = "Probation"; else if(dv(k,"status",true)) e.status = type === "Probation" ? "Probation" : "Active";   // 4.38.7: a probation period always sets Probation
+  e.contract = c; e.contracts = (e.contracts||[]).concat([c]); if(prob || dv(k,"status",true)) e.status = "Active";   // 4.39: status is Active / Resigned; probation shows from the contract
   e.quotaLog = (e.quotaLog||[]).concat(x0);
   const g = noQuota(type) || prob ? [] : grantEntries(readGrants(e, k, type), `${type} contract — added on ${e.contracts.length > 1 ? "renewal" : "new contract"}`, c.start <= today() ? today() : c.start);
   e.quotaLog = (e.quotaLog||[]).concat(g);
