@@ -73,11 +73,11 @@ const DEFAULT_CONFIG = {
   flows:{wfh:["supervisor"], annual:["supervisor","hrd"], bereavement:["supervisor","hrd"], marriage:["supervisor","hrd"], maternity:["supervisor","hrd"], paternity:["supervisor","hrd"], sick:["supervisor","hrd"], unpaid:["supervisor","hrd","gm"]},
   leaveTypes:{
     annual:{name:"Annual Leave", track:true, renewal:12, au:16, carry:true, probation:0, unit:"work", paid:true, doc:false, gender:"all", active:true},
-    bereavement:{name:"Bereavement Leave", track:true, renewal:3, probation:3, unit:"work", paid:true, doc:false, gender:"all", active:true},
-    marriage:{name:"Marriage Leave", track:true, renewal:3, probation:3, unit:"work", paid:true, doc:true, gender:"all", active:true},
-    maternity:{name:"Maternity Leave", track:true, renewal:30, pkwtt:90, probation:30, unit:"calendar", paid:true, doc:true, gender:"F", active:true},
-    paternity:{name:"Paternity Leave", track:true, renewal:2, probation:2, unit:"work", paid:true, doc:false, gender:"M", active:true},
-    sick:{name:"Sick Leave", track:true, renewal:14, probation:7, unit:"work", paid:true, doc:true, gender:"all", active:true},
+    bereavement:{name:"Bereavement Leave", track:true, renewal:3, probation:0, unit:"work", paid:true, doc:false, gender:"all", active:true},
+    marriage:{name:"Marriage Leave", track:true, renewal:3, probation:0, unit:"work", paid:true, doc:true, gender:"all", active:true},
+    maternity:{name:"Maternity Leave", track:true, renewal:30, pkwtt:90, probation:0, unit:"calendar", paid:true, doc:true, gender:"F", active:true},
+    paternity:{name:"Paternity Leave", track:true, renewal:2, probation:0, unit:"work", paid:true, doc:false, gender:"M", active:true},
+    sick:{name:"Sick Leave", track:true, renewal:14, probation:0, unit:"work", paid:true, doc:true, gender:"all", active:true},
     unpaid:{name:"Unpaid Leave", track:false, renewal:0, probation:0, unit:"work", paid:false, doc:false, gender:"all", active:true}
   },
   wfhMaxPerMonth:0, contractReminderDays:30, contractFlagMonths:6,
@@ -99,7 +99,7 @@ const DEFAULT_CONFIG = {
 /* ================= state ================= */
 const S = {
   mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],positions:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
-  R:{employees:[],private:[],personal:[],personalfiles:[],bpjs:[],bank:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
+  R:{employees:[],private:[],personal:[],personalfiles:[],bpjs:[],bank:[],salary:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
   pv:{}, P:{}, prof:{}, profAsk:new Set(), errors:[], mySubs:[], uid:null, who:null, user:null, canEdit:false, canWrite:null, isOwner:false, realEmpId:null, preview:null, loadedAll:false, offline:false,
   config:clone(DEFAULT_CONFIG), me:null, view:"dashboard", prm:{}, pop:null, modal:null, drafts:{}, ui:{}, loaded:{}, q:""
 };
@@ -322,7 +322,7 @@ const store = {
   async config(c){ previewGuard(); if(S.mode === "db") await withRetry(() => S.db.collection("config").doc("main").set(c)); else S.config = c; }
 };
 async function run(fn, ok){
-  try { await fn(); if(ok) toast(ok); if(S.mode !== "db") render(); return true; }
+  try { await fn(); const m = typeof ok === "function" ? ok() : ok; if(m) toast(m); if(S.mode !== "db") render(); return true; }
   catch(err){ console.error(err); const c = err && err.code;
     toast(c === "preview" ? "Preview is read-only for people who have their own account. Exit preview to make changes." :
           c === "invalid_argument" ? (dbOn() && !S.canEdit ? "This change needs HRD or Admin access." : "The database refused this change (permission or invalid data).") :
@@ -354,6 +354,9 @@ const NOTIFY = {
   appraisal_shared:  ["Review shared after the session", "Employee reviewed", "star", 4, true, "Performance"],
   appraisal_ack:     ["Review acknowledged / waiting sign-off", "Reviewer and HRD", "check", 4, false, "Performance"],
   appraisal_closed:  ["Review signed off by HR", "Employee and reviewer", "shield", 5, true, "Performance"],
+  salary_gm:         ["Salary increase waiting for approval (no amounts)", "General Manager", "chart", 5, true, "Performance"],
+  salary_raise:      ["Salary increase approved (no amounts)", "Finance (Payroll access)", "chart", 5, true, "Payroll"],
+  salary_result:     ["Salary increase approved / declined by the GM", "HRD who recommended it", "chart", 5, false, "Performance"],
   empno_changed:     ["Employee ID changed", "Employee", "user", 5, true, "Company"],
   roster_changed:    ["Shift schedule updated", "Employee", "cal", 3, false, "Company"],
   interview_assigned:["Candidate interview assigned", "Interviewer (manager / supervisor)", "brief", 5, true, "Recruitment"],
@@ -411,11 +414,11 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.30.4", SCHEMA = 2;
+const APP_VERSION = "4.31.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
-const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank"];
+const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
-const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank"];
+const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank","salary"];
 const DB_RULES = [
   {path:"", read:"interact", write:"admin"},
   {path:"requests", read:"interact", write:"interact"},
@@ -1871,9 +1874,9 @@ async function saveReview(){
 
 /* ---------- probation & performance reviews (appraisals) ----------
    Three programs, all delivered in a 1:1 session between the supervisor and the employee:
-   • Probation — Initial (week 1, onboarding & objectives), Mid (week 1 of month 2), Final (mid month 3, pass / not pass).
+   • Probation — Initial (join + 8 days), Mid (+38), Final (+80); days set in Settings (config.probDays).
      Created automatically for every employee on probation, assigned to their supervisor.
-   • Mid-contract performance review — one month before the contract's midpoint (permanent staff: 31 May each year).
+   • Salary increase review — contract start + 11 months (permanent staff: every 12 months after). HR → GM → Finance (v4.31).
      General KPIs with weights → score → rating band → salary-increase recommendation.
    • Pre-renewal review — six months before a fixed-term contract ends: renew / convert / don't renew.
    Flow: Scheduled → Draft (supervisor) → Shared in the session (employee can read it) → Acknowledged by the employee
@@ -1892,17 +1895,22 @@ const AP_ACTS = [["intro","Welcome & introduction to the team"],["jobdesc","Job 
   ["tools","Tools, accounts & workspace ready"],["policy","Company policies, SOP & code of conduct briefed"],["buddy","Buddy / mentor assigned"]];
 const AP_ACT_ST = [["todo","Not started"],["progress","In progress"],["done","Done"],["na","Not applicable"]];
 const AP_STAGE = {initial:"Initial", mid:"Mid", final:"Final"};
-const AP_KIND = {probation:"Probation review", midterm:"Salary increase review", renewal:"Contract renewal review", custom:"Review"};
+/* probation review dates: days after the join date (Settings → Review templates → Probation review) */
+const PROB_DAYS = {initial:8, mid:38, final:80};
+const probDays = () => { const c = cfg().probDays || {}, o = {}; for(const k in PROB_DAYS) o[k] = Math.max(1, Math.round(Number(c[k]) || PROB_DAYS[k])); return o; };
+const AP_KIND = {probation:"Probation review", midterm:"Salary increase review", monitor:"Salary review — monitoring", renewal:"Contract renewal review", custom:"Review"};
+const isSal = a => a?.kind === "midterm" || a?.kind === "monitor";
 const AP_DECISIONS = {
   initial:["On track","Needs attention"],
   mid:["On track","Needs improvement — improvement plan agreed","At risk of not passing probation"],
   final:["Pass — confirm as staff","Pass with a development plan","Not pass — end employment at the end of probation"],
   midterm:["Recommend salary increase","No increase — keep developing","No increase — performance improvement plan (PIP)"],
+  monitor:["Recommend salary increase","No increase","Extend the monitoring"],
   renewal:["Renew contract","Renew with conditions (PIP)","Convert to permanent (PKWTT)","Do not renew"],
   custom:["Exceeds expectations","Meets expectations","Needs improvement — development plan","Unsatisfactory — PIP"]};
 /* decisions of the probation form (4.26): derived from the answers in each stage */
 const AP_DEC2 = {initial:["Objectives agreed"], mid:["On track","Needs attention"], final:["Confirm appointment","Extend probation","Do not confirm — end employment"]};
-const AP_STATUS = {scheduled:["Scheduled","p-neutral"], draft:["Draft","p-info"], shared:["Shared · waiting acknowledgement","p-pending"], acknowledged:["Acknowledged · waiting sign-off","p-pending"], closed:["Signed off","p-approved"], cancelled:["Cancelled","p-cancelled"]};
+const AP_STATUS = {scheduled:["Scheduled","p-neutral"], draft:["Draft","p-info"], shared:["Shared · waiting acknowledgement","p-pending"], acknowledged:["Acknowledged · waiting sign-off","p-pending"], gm:["Waiting GM approval","p-pending"], closed:["Signed off","p-approved"], cancelled:["Cancelled","p-cancelled"]};
 const AP_FLOW = ["scheduled","draft","shared","acknowledged","closed"];
 const apBand = s => !s ? null : s >= 4.5 ? ["A","Outstanding","8–10%"] : s >= 3.75 ? ["B","Exceeds expectations","5–7%"] : s >= 3 ? ["C","Meets expectations","3–4%"] : s >= 2 ? ["D","Needs improvement","0% · development plan"] : ["E","Unsatisfactory","0% · PIP"];
 const apKey = a => a.kind === "probation" ? a.stage : a.kind;
@@ -1919,7 +1927,7 @@ const AP_PCRIT = [["attendance","Attendance",1,""],["timekeeping","Timekeeping",
 const AP_TYPES = [["probation","Probation review","Initial → Mid → Final in one template, scheduled automatically from the join date"],["renewal","Contract renewal review","before a fixed-term contract ends"],
   ["salary","Salary increase review","in the middle of the contract, or yearly for permanent staff"],["other","Other reviews","annual, quarterly, project … — HR starts them with Request review"]];
 const AP_STDS = {probation:{id:"", type:"probation", name:"Standard", crit:AP_PCRIT, objectives:"", devPlan:""}, renewal:{id:"", type:"renewal", name:"Standard", kpi:AP_KPI}, salary:{id:"", type:"salary", name:"Standard", kpi:AP_KPI}};
-const apType = a => a.kind === "midterm" ? "salary" : a.kind === "custom" ? "other" : a.kind;
+const apType = a => isSal(a) ? "salary" : a.kind === "custom" ? "other" : a.kind;
 /* probation reviews in the new form (from 4.26); the ones shared earlier keep their old layout */
 const apV2 = a => a.kind === "probation" && (a.fmt === 2 || ["scheduled","draft"].includes(a.status));
 const AP_TPLS = type => (cfg().apTemplates || []).filter(t => t && t.id).map(t => t.type ? t : Object.assign({}, t, {type:"renewal"})).filter(t => !type || t.type === type);
@@ -1943,9 +1951,9 @@ const apTitle = a => a.kind === "probation" ? `Probation review — ${AP_STAGE[a
 const apAll = () => S.R.appraisals || [];
 const apOf = id => apAll().find(a => a.id === id);
 const apScore = (items, scores) => { const f = items.filter(([k]) => Number(scores?.[k])); if(f.length < items.length || !items.length) return 0; const w = items.reduce((s, x) => s + x[2], 0); return Math.round(items.reduce((s, [k,,wt]) => s + Number(scores[k]) * wt, 0) / w * 100) / 100; };
-const apOverdue = a => !["shared","acknowledged","closed","cancelled"].includes(a.status) && a.due < today();
+const apOverdue = a => !["shared","acknowledged","gm","closed","cancelled"].includes(a.status) && a.due < today();
 const apOpen = a => !["closed","cancelled"].includes(a.status);
-const apCanEdit = a => !!a && apOpen(a) && ((a.reviewerId === S.me && ["scheduled","draft"].includes(a.status)) || (isMgmt() && a.status !== "acknowledged"));
+const apCanEdit = a => !!a && apOpen(a) && ((a.reviewerId === S.me && ["scheduled","draft"].includes(a.status)) || (isMgmt() && !["acknowledged","gm"].includes(a.status) && !(isSal(a) && a.status === "shared")));
 const apMine = () => apAll().filter(a => a.reviewerId === S.me && ["scheduled","draft"].includes(a.status) && a.opensAt <= today());
 
 /* plan: create the reviews each employee needs (idempotent: one id per employee + review + cycle) — run by HRD / GM / Admin clients */
@@ -1955,21 +1963,20 @@ function apPlan(){
     if(!e.joinDate) continue;
     const c = e.contract || {}, base = {empId:e.id, reviewerId:e.supervisorId || null};
     if(e.status === "Probation" || c.type === "Probation"){
-      const j = e.joinDate;
-      out.push(Object.assign({id:`${e.id}-prob-initial`, kind:"probation", stage:"initial", cycle:j, opensAt:j, due:addDays(j, 7)}, base));
-      out.push(Object.assign({id:`${e.id}-prob-mid`, kind:"probation", stage:"mid", cycle:j, opensAt:addMonths(j, 1), due:addDays(addMonths(j, 1), 7)}, base));
-      out.push(Object.assign({id:`${e.id}-prob-final`, kind:"probation", stage:"final", cycle:j, opensAt:addMonths(j, 2), due:addDays(addMonths(j, 2), 14)}, base));
+      const j = e.joinDate, pd = probDays();   // fixed days after joining (default +8 / +38 / +80); the task opens a week before
+      for(const st of ["initial","mid","final"]){ const due = addDays(j, pd[st]); out.push(Object.assign({id:`${e.id}-prob-${st}`, kind:"probation", stage:st, cycle:j, opensAt:st === "initial" ? j : addDays(due, -7), due}, base)); }
       continue;
     }
     const cyc = String(c.no || c.start || "").replace(/[^A-Za-z0-9]+/g, "-").slice(0, 30) || "c";
+    // salary increase review: 11 months after the contract starts (permanent staff: every 12 months after that)
+    if(c.start){
+      let k = 0, due = addMonths(c.start, 11);
+      if(!c.end) while(addDays(due, 30) < t && k < 60){ k++; due = addMonths(c.start, 11 + 12 * k); }
+      if(!c.end || due < c.end) out.push(Object.assign({id:`${e.id}-mid-${cyc}${k ? "-" + k : ""}`, kind:"midterm", cycle:k ? `${cyc}-${k}` : cyc, opensAt:addDays(due, -14), due, window:[addDays(due, -45), addDays(due, 30)]}, base));
+    }
     if(c.start && c.end){
-      const mid = addDays(c.start, Math.round(diffDays(c.start, c.end) / 2)), midDue = addMonths(mid, -1);
-      const renDue = [addMonths(c.end, -6), mid].sort()[1];
-      if(diffDays(midDue, renDue) > 45 && midDue > addMonths(c.start, 1)) out.push(Object.assign({id:`${e.id}-mid-${cyc}`, kind:"midterm", cycle:cyc, opensAt:addDays(midDue, -21), due:midDue, window:[addDays(midDue, -45), addDays(midDue, 30)]}, base));
+      const renDue = [addMonths(c.end, -6), addDays(c.start, Math.round(diffDays(c.start, c.end) / 2))].sort()[1];
       out.push(Object.assign({id:`${e.id}-ren-${cyc}`, kind:"renewal", cycle:cyc, opensAt:addDays(renDue, -21), due:renDue, window:[addDays(renDue, -45), addDays(c.end, 0)]}, base));
-    } else if(c.type === "PKWTT" || (!c.end && e.status === "Active")){
-      const y = t.slice(0, 4), due = `${y}-05-31`;
-      if(e.joinDate <= `${y}-01-31`) out.push(Object.assign({id:`${e.id}-mid-${y}`, kind:"midterm", cycle:y, opensAt:addDays(due, -21), due, window:[addDays(due, -45), addDays(due, 30)]}, base));
     }
   }
   return out.filter(a => !a.window || (t >= a.window[0] && t <= a.window[1])).map(a => { const x = Object.assign({}, a); delete x.window; return x; });
@@ -1980,7 +1987,10 @@ async function apEnsure(manual){
   apBusy = true; let n = 0; const byRev = new Map(), now = new Date().toISOString();
   try {
     for(const a of apPlan()){
-      if(apOf(a.id) || !a.reviewerId) continue;
+      const ex = apOf(a.id);
+      // not started yet: follow schedule changes (e.g. new probation days, or salary review moved to contract start + 11 months)
+      if(ex && ex.status === "scheduled" && (ex.due !== a.due || ex.opensAt !== a.opensAt)){ await store.put("appraisals", Object.assign(clone(ex), {due:a.due, opensAt:a.opensAt})); continue; }
+      if(ex || !a.reviewerId) continue;
       const doc = Object.assign(a, {title:apTitle(a), status:"scheduled", createdAt:now, createdBy:S.realEmpId || S.me || null, history:[{at:now, by:S.realEmpId || S.me || null, action:"scheduled", note:`Due ${a.due}`}]});
       await store.put("appraisals", doc);
       n++; (byRev.get(a.reviewerId) || byRev.set(a.reviewerId, []).get(a.reviewerId)).push(doc);
@@ -2009,7 +2019,8 @@ function apAttendance(a){
 /* ---- UI ---- */
 const apPill = a => { const [l, c] = AP_STATUS[a.status] || [a.status, "p-neutral"]; return apOverdue(a) ? `<span class="pill p-rejected">Overdue · ${esc(l)}</span>` : `<span class="pill ${c}">${esc(l)}</span>`; };
 function apStepper(a){
-  const i = AP_FLOW.indexOf(a.status), labels = ["Scheduled","Draft","Shared in session","Acknowledged","Signed off"];
+  const flow = isSal(a) ? ["scheduled","draft","shared","acknowledged","gm","closed"] : AP_FLOW, i = flow.indexOf(a.status);
+  const labels = isSal(a) ? ["Scheduled","Draft","Shared in session","Acknowledged","HR → GM","Done"] : ["Scheduled","Draft","Shared in session","Acknowledged","Signed off"];
   return `<ol class="ap-steps">${labels.map((l, k) => `<li class="${a.status === "cancelled" ? "" : k < i ? "done" : k === i ? "now" : ""}"><span>${k < i ? ic("check") : k + 1}</span>${l}</li>`).join("")}</ol>`;
 }
 function apRow(a, opt = {}){
@@ -2047,12 +2058,12 @@ function apPage(){
   if(tab === "mine"){
     body = `<div class="card-b"><p class="muted" style="margin:0">Fill in each review before the session, then go through it with the employee and press <b>Share in session</b>. The employee acknowledges it in the HRM and HRD signs it off.</p></div>${apTable(mine, {reviewer:false, empty:"No reviews waiting for you."})}`;
   } else if(tab === "pipeline"){
-    const f = S.ui.apf || "open", all = apAll().filter(a => f === "all" || (f === "open" ? apOpen(a) : f === "overdue" ? apOverdue(a) : f === "signoff" ? ["shared","acknowledged"].includes(a.status) : a.kind === f)).sort((a, b) => a.due.localeCompare(b.due));
+    const f = S.ui.apf || "open", all = apAll().filter(a => f === "all" || (f === "open" ? apOpen(a) : f === "overdue" ? apOverdue(a) : f === "signoff" ? ["shared","acknowledged","gm"].includes(a.status) : f === "midterm" ? isSal(a) : a.kind === f)).sort((a, b) => a.due.localeCompare(b.due));
     const cnt = k => apAll().filter(k).length, ns = apNoSupervisor();
     const probEmps = activeE().filter(e => apOf(`${e.id}-prob-initial`) && apAll().some(a => a.empId === e.id && a.kind === "probation" && apOpen(a)));
     body = `<div class="card-b stack"><div class="grid kpis k4">${kpi("Open reviews", cnt(apOpen), "scheduled, draft or waiting")}${kpi("Overdue", cnt(apOverdue), "past due, not shared yet", cnt(apOverdue) ? "warn" : "")}${kpi("Waiting sign-off", cnt(a => ["shared","acknowledged"].includes(a.status)), "shared with the employee")}${kpi("Signed off", cnt(a => a.status === "closed"), "this year and earlier")}</div>
       ${ns.length ? `<div class="note warn">${ic("alert")}<div><b>No supervisor to assign:</b> ${ns.map(id => `<button class="btn link" type="button" data-act="open-emp" data-id="${id}">${esc(nm(id))}</button>`).join(", ")}. Set their direct supervisor so their reviews can be scheduled.</div></div>` : ""}
-      <div class="row" style="justify-content:space-between"><div class="seg" role="group">${[["open","Open"],["overdue","Overdue"],["signoff","Waiting sign-off"],["probation","Probation"],["midterm","Mid-contract"],["renewal","Pre-renewal"],["all","All"]].map(([k, l]) => `<button type="button" data-act="ap-filter" data-v="${k}" aria-pressed="${f === k}">${l}</button>`).join("")}</div>
+      <div class="row" style="justify-content:space-between"><div class="seg" role="group">${[["open","Open"],["overdue","Overdue"],["signoff","Waiting sign-off"],["probation","Probation"],["midterm","Salary"],["renewal","Pre-renewal"],["all","All"]].map(([k, l]) => `<button type="button" data-act="ap-filter" data-v="${k}" aria-pressed="${f === k}">${l}</button>`).join("")}</div>
         <button class="btn" type="button" data-act="ap-plan">${ic("history")}Schedule due reviews now</button></div></div>
       ${probEmps.length ? `<div class="card-h" style="border-top:1px solid var(--line)"><h2>Probation pipeline</h2><span class="tag">${probEmps.length}</span></div><div class="card-b stack">${probEmps.map(e => `<div class="ap-prow">${who(e.id, `${e.position} · joined ${fmt(e.joinDate)}`)}${apProbationPipe(e.id)}</div>`).join("")}</div>` : ""}
       <div class="card-h" style="border-top:1px solid var(--line)"><h2>Reviews</h2><span class="tag">${all.length}</span></div>${apTable(all, {empty:"No reviews match this filter."})}`;
@@ -2096,7 +2107,7 @@ function mAppr(){
   const tplPick = can && S.drafts[k]?.tplId !== undefined ? S.drafts[k].tplId : undefined, items = apItems(a, tplPick), tplNow = a.items && tplPick === undefined ? {name:a.tplName || "Standard"} : apTplOf(a, tplPick);
   const v = (n, d) => dv(k, n, a[n] ?? d), sc = Object.fromEntries(items.map(([id]) => [id, Number(dv(k, "s:" + id, a.scores?.[id] || 0))]));
   const score = apScore(items, sc), band = apBand(score), att = apAttendance(a), init = a.kind === "probation" && a.stage !== "initial" ? apOf(`${a.empId}-prob-initial`) : null;
-  const ro = can ? "" : "disabled", hr = isMgmt() && ["shared","acknowledged"].includes(a.status), mineAck = a.empId === S.me && a.status === "shared";
+  const ro = can ? "" : "disabled", hr = isMgmt() && ["shared","acknowledged"].includes(a.status) && !isSal(a), mineAck = a.empId === S.me && a.status === "shared";
   const txt = (n, l, ph, hint) => `<label class="f"><span>${l}</span><textarea name="${n}" ${ro} placeholder="${esc(ph || "")}">${esc(v(n, ""))}</textarea>${hint ? `<small>${hint}</small>` : ""}</label>`;
   return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h">${av(a.empId)}<h2>${esc(e.name || "")}<br><span class="small muted" style="font-family:var(--f-body);font-weight:500">${esc(apTitle(a))} · due ${fmt(a.due)} · reviewer ${esc(a.reviewerId ? nm(a.reviewerId) : "—")}</span></h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b stack">${apStepper(a)}
@@ -2111,23 +2122,23 @@ function mAppr(){
         <div class="score" role="radiogroup" aria-label="${esc(l)}">${[1,2,3,4,5].map(n => `<label title="${AP_SCALE[n-1][1]}"><input type="radio" name="s:${id}" value="${n}" ${sc[id] === n ? "checked" : ""} ${ro}><span>${n}</span></label>`).join("")}</div>
         <input type="text" name="kn:${id}" ${ro} placeholder="Evidence / example (optional)" value="${esc(dv(k, "kn:" + id, a.kpiNotes?.[id] || ""))}"></div>`).join("")}
         <div class="ap-total"><span>${a.kind === "probation" ? "Average" : "Weighted score"}</span><b id="ap-score">${score ? score.toFixed(2) : "—"}</b><span id="ap-band">${band ? `<span class="pill p-info">${band[0]} · ${esc(band[1])}</span>` : ""}</span></div></div>
-      ${a.kind === "midterm" ? `<div class="note">${ic("info")}<div><b>Salary guide by rating:</b> A 8–10% · B 5–7% · C 3–4% · D 0% with a development plan · E 0% with a PIP. ${band ? `This score suggests <b>${esc(band[2])}</b>.` : ""} The final increase is approved by HRD / GM.</div></div>` : ""}
+      ${a.kind === "monitor" ? txt("monSummary", "Performance summary during the monitoring period", "How did the employee perform since the last salary review? Were the agreed points improved?", "Required. HRD reads this before deciding on the salary increase.") : ""}
+      ${isSal(a) ? `<div class="note">${ic("info")}<div><b>Salary guide by rating:</b> A 8–10% · B 5–7% · C 3–4% · D 0% with a development plan · E 0% with a PIP. ${band ? `This score suggests <b>${esc(band[2])}</b>.` : ""} HRD decides the amount, the General Manager approves it. Salary amounts are never shown to you or the employee.</div></div>` : ""}
       ${txt("strengths", "Strengths", "What went well, with examples")}${txt("improvements", "Areas to improve", "Be specific — what should change, and how")}
       ${txt("goals", a.kind === "probation" ? "Plan until the next review" : "Goals & development plan for the next period", "Measurable goals, training, support from the supervisor")}`}
     <div class="fields"><label class="f"><span>${a.kind === "probation" && a.stage === "initial" ? "Status after onboarding" : "Recommendation"}</span><select name="decision" ${ro}><option value="">— choose —</option>${dec.map(d => `<option ${v("decision", "") === d ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></label>
-      ${a.kind === "midterm" ? `<label class="f"><span>Proposed increase (%)</span><input type="number" name="raisePct" min="0" max="50" step="0.5" ${ro} value="${esc(v("raisePct", ""))}"></label>` : ""}
       ${a.kind === "renewal" ? `<label class="f"><span>Renewal length</span><select name="renewMonths" ${ro}>${["","6","12","24"].map(m => `<option value="${m}" ${String(v("renewMonths", "")) === m ? "selected" : ""}>${m ? m + " months" : "—"}</option>`).join("")}</select></label>` : ""}
       <label class="f"><span>Session date</span><input type="date" name="sessionDate" ${ro} value="${esc(v("sessionDate", ""))}"><small>The 1:1 meeting where you go through this with ${esc(first(a.empId))}.</small></label></div>
     ${txt("sessionNotes", "Session notes", "What was discussed and agreed in the meeting")}`}
     ${a.ackAt || a.employeeComment ? `<div class="note ${a.ackAt ? "" : "warn"}">${ic(a.ackAt ? "check" : "info")}<div><b>${esc(first(a.empId))} ${a.ackAt ? `acknowledged on ${fmt(a.ackAt.slice(0, 10))}` : "commented"}.</b>${a.employeeComment ? `<br>“${esc(a.employeeComment)}”` : ""}</div></div>` : ""}
     ${mineAck ? `<div class="card" style="border-color:var(--pri)"><div class="card-b stack"><b>Your acknowledgement</b><p class="small muted" style="margin:0">Confirm that ${esc(first(a.reviewerId))} went through this review with you. Acknowledging means you received it — not that you agree. Add your own view if you like.</p>
       <label class="f"><span>Your comment (optional)</span><textarea name="employeeComment">${esc(dv(k, "employeeComment", ""))}</textarea></label><div><button class="btn pri" type="button" data-act="ap-ack" data-id="${esc(a.id)}">${ic("check")}I've received this review</button></div></div></div>` : ""}
-    ${a.status === "closed" ? `<div class="note">${ic("shield")}<div><b>Signed off by ${esc(nm(a.hrBy))} on ${fmt((a.hrAt || "").slice(0, 10))}</b> — final decision: ${esc(a.hrDecision || a.decision || "—")}${a.hrNote ? `<br>${esc(a.hrNote)}` : ""}</div></div>` : ""}
+    ${a.status === "closed" && !isSal(a) ? `<div class="note">${ic("shield")}<div><b>Signed off by ${esc(nm(a.hrBy))} on ${fmt((a.hrAt || "").slice(0, 10))}</b> — final decision: ${esc(a.hrDecision || a.decision || "—")}${a.hrNote ? `<br>${esc(a.hrNote)}` : ""}</div></div>` : ""}
     ${hr ? `<div class="card" style="border-color:var(--warn,#b26205)"><div class="card-b stack"><b>HR sign-off</b>${a.status === "shared" ? `<p class="small muted" style="margin:0">${esc(first(a.empId))} hasn't acknowledged yet (shared ${fmt((a.sharedAt || "").slice(0, 10))}). You can still sign off.</p>` : ""}
-      <div class="fields"><label class="f"><span>Final decision</span><select name="hrDecision">${dec.map(d => `<option ${dv(k, "hrDecision", a.decision) === d ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></label>
-        ${a.kind === "midterm" ? `<label class="f"><span>Approved increase (%)</span><input type="number" name="hrRaise" min="0" max="50" step="0.5" value="${esc(dv(k, "hrRaise", a.raisePct ?? ""))}"></label>` : ""}</div>
+      <div class="fields"><label class="f"><span>Final decision</span><select name="hrDecision">${dec.map(d => `<option ${dv(k, "hrDecision", a.decision) === d ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></label></div>
       <label class="f"><span>HR note</span><textarea name="hrNote" placeholder="e.g. Contract renewal letter to be issued by 15 Nov.">${esc(dv(k, "hrNote", ""))}</textarea></label>
       <div><button class="btn pri" type="button" data-act="ap-sign" data-id="${esc(a.id)}">${ic("shield")}Sign off & close</button></div></div></div>` : ""}
+    ${isSal(a) ? apSalBlock(a, k) : ""}
     ${isMgmt() && apOpen(a) ? `<details><summary class="small" style="cursor:pointer">Reassign or cancel</summary><div class="row" style="margin-top:8px"><select id="ap-reviewer">${activeE().filter(x => x.id !== a.empId).map(x => `<option value="${x.id}" ${x.id === a.reviewerId ? "selected" : ""}>${esc(x.name)} · ${esc(x.position)}</option>`).join("")}</select><button class="btn sm" type="button" data-act="ap-reassign" data-id="${esc(a.id)}">Reassign</button><button class="btn sm" type="button" data-act="ap-cancel" data-id="${esc(a.id)}">${S.ui.apCancel === a.id ? "Tap again to cancel" : "Cancel review"}</button></div></details>` : ""}
     ${(a.history || []).length ? `<details><summary class="small" style="cursor:pointer">History (${a.history.length})</summary><ul class="tl" style="padding:8px 0 0">${[...a.history].reverse().map(h => `<li><div class="meta"><span class="tag">${esc(h.action)}</span><span>${fmt(String(h.at).slice(0, 10))}</span><span>${esc(h.by ? nm(h.by) : "HRM")}</span></div>${h.note ? `<p>${esc(h.note)}</p>` : ""}</li>`).join("")}</ul></details>` : ""}
     ${S.ui.apErr ? `<ul class="errs"><li>${esc(S.ui.apErr)}</li></ul>` : ""}
@@ -2183,15 +2194,15 @@ async function apPdf(id){
       columnStyles:a.kind !== "probation" ? {0:{cellWidth:8}, 2:{cellWidth:16, halign:"center"}, 3:{cellWidth:34}} : {0:{cellWidth:8}, 2:{cellWidth:38}},
       body:items.map(([k, l, w], i) => { const n = Number(a.scores?.[k]) || 0; return [String(i + 1), T(l)].concat(a.kind !== "probation" ? [w + "%"] : []).concat([n ? `${n} - ${AP_SCALE[n - 1][1]}` : "-", T(a.kpiNotes?.[k] || "")]); }),
       foot:[[{content:`${a.kind === "probation" ? "Average" : "Weighted score"}: ${score ? score.toFixed(2) : "-"}${band ? `   ·   Rating ${band[0]} - ${band[1]}` : ""}`, colSpan:a.kind !== "probation" ? 5 : 4, styles:{halign:"right", fontStyle:"bold", fillColor:[241, 243, 248], textColor:ink}}]]});
-    if(a.kind === "midterm" && band) para("Salary guide", `This score suggests ${band[2]} (A 8-10% · B 5-7% · C 3-4% · D 0% with a development plan · E 0% with a PIP). The final increase is approved by HRD / GM.`);
+    if(a.kind === "monitor") para("Performance summary during the monitoring period", a.monSummary);
     para("Strengths", a.strengths); para("Areas to improve", a.improvements); para(a.kind === "probation" ? "Plan until the next review" : "Goals & development plan", a.goals);
   }
   head(a.kind === "probation" && a.stage === "initial" ? "Status after onboarding" : "Recommendation");
   tbl({theme:"plain", styles:{font:"helvetica", fontSize:9.5, cellPadding:1.6, textColor:ink}, columnStyles:{0:{textColor:mute, cellWidth:52}},
-    body:[["Reviewer's recommendation", T(a.decision || "-")]].concat(a.kind === "midterm" && a.raisePct !== undefined && a.raisePct !== "" ? [["Proposed increase", `${a.raisePct}%`]] : []).concat(a.kind === "renewal" && a.renewMonths ? [["Renewal length", `${a.renewMonths} months`]] : [])});
+    body:[["Reviewer's recommendation", T(a.decision || "-")]].concat(a.kind === "renewal" && a.renewMonths ? [["Renewal length", `${a.renewMonths} months`]] : [])});
   para("Session notes", a.sessionNotes);
   if(a.ackAt || a.employeeComment) para("Employee acknowledgement", `${a.ackAt ? `Acknowledged on ${fmt(a.ackAt.slice(0, 10))}.` : "Not acknowledged yet."}${a.employeeComment ? `\nComment: ${a.employeeComment}` : ""}`);
-  if(a.status === "closed") para("HR sign-off", `Signed off by ${nm(a.hrBy)} on ${fmt((a.hrAt || "").slice(0, 10))}.\nFinal decision: ${a.hrDecision || a.decision || "-"}${a.kind === "midterm" && a.hrRaise !== undefined && a.hrRaise !== "" ? `\nApproved increase: ${a.hrRaise}%` : ""}${a.hrNote ? `\n${a.hrNote}` : ""}`);
+  if(a.status === "closed") para("HR sign-off", `Signed off by ${nm(a.hrBy)} on ${fmt((a.hrAt || "").slice(0, 10))}.\nFinal decision: ${a.hrDecision || a.decision || "-"}${a.hrNote ? `\n${a.hrNote}` : ""}`);
   // signatures
   if(y > 240){ d.addPage(); y = M + 4; } y += 6;
   /* e-paraf: filled in automatically from the HRM record — reviewer when shared, employee when they press "I've received this review"
@@ -2222,6 +2233,7 @@ function apTplSettings(ro){
     ${ro ? "" : `<div class="row" style="gap:6px">${std ? "" : `<button class="btn sm" type="button" data-act="aptpl-edit" data-id="${esc(t.id)}">${ic("edit")}Edit</button>`}<button class="btn sm" type="button" data-act="aptpl-new" data-id="${esc(t.id)}" data-v="${type}">${ic("plus")}Copy</button>${std ? "" : `<button class="btn sm link" type="button" data-act="aptpl-del" data-id="${esc(t.id)}">${S.ui.aptplDel === t.id ? "Tap again to delete" : "Delete"}</button>`}</div>`}</div>`;
   return `<div class="card-b"><p class="muted" style="margin:0">One template per type and per division or role. The automatic reviews use the template of their type that fits the employee best — division <b>and</b> job level first, then division, then job level — or <b>Standard</b> if none fits; the reviewer can pick another one before sharing. A probation template covers the whole group <b>Initial → Mid → Final</b>. Once a review is started it keeps its own copy, so editing a template only changes reviews that haven't started.</p></div>
     ${AP_TYPES.map(([type, label, hint]) => `<div class="card-h" style="border-top:1px solid var(--line)"><span class="tile ${type === "probation" ? "c3" : type === "other" ? "c5" : "c4"}">${ic(type === "probation" ? "user" : type === "other" ? "star" : type === "salary" ? "chart" : "doc")}</span><h2>${label}</h2><span class="small muted">${hint}</span></div>
+      ${type === "probation" ? `<div class="card-b row" style="gap:12px;flex-wrap:wrap;padding-bottom:0">${Object.entries(AP_STAGE).map(([k, l]) => `<label class="f" style="max-width:170px"><span>${l} review: day</span><input type="number" min="1" max="365" data-cfg="probDays.${k}" value="${probDays()[k]}" ${ro ? "disabled" : ""}><small>after the join date</small></label>`).join("")}</div>` : ""}
       <div class="list">${AP_STDS[type] ? card(AP_STDS[type], true, type) : ""}${AP_TPLS(type).map(t => card(t, false, type)).join("") || (type === "other" ? `<div class="empty">No review types yet — e.g. “Annual review”, “Quarterly check-in”, “Project review”.</div>` : "")}</div>
       ${ro ? "" : `<div class="card-b"><button class="btn sm" type="button" data-act="aptpl-new" data-id="" data-v="${type}">${ic("plus")}New ${type === "other" ? "review type" : "template"}</button></div>`}`).join("")}`;
 }
@@ -2406,7 +2418,7 @@ function apCollect(a){
     for(const n of ["strengths","improvements","goals"]) x[n] = String(g(n, "")).trim().slice(0, 3000);
   }
   x.decision = g("decision", ""); x.sessionDate = g("sessionDate", ""); x.sessionNotes = String(g("sessionNotes", "")).trim().slice(0, 3000);
-  if(a.kind === "midterm") x.raisePct = g("raisePct", "") === "" ? null : Number(g("raisePct", ""));
+  if(a.kind === "monitor") x.monSummary = String(g("monSummary", "")).trim().slice(0, 3000);
   if(a.kind === "renewal") x.renewMonths = g("renewMonths", "") ? Number(g("renewMonths", "")) : null;
   x.updatedAt = new Date().toISOString(); x.history = (a.history || []).slice(-50);
   return x;
@@ -2416,7 +2428,7 @@ async function apSave(id, share){
   const x = apCollect(a), by = S.realEmpId || S.me, now = x.updatedAt;
   if(share){
     const miss = apV2(a) ? apMissing2(a, x) : a.kind === "probation" && a.stage === "initial" ? (!x.objectives ? "Write the probation objectives." : null)
-      : (x.items || apItems(a)).some(([k]) => !x.scores[k]) ? "Score every item (1–5)." : !x.strengths || !x.improvements ? "Write the strengths and areas to improve." : null;
+      : (x.items || apItems(a)).some(([k]) => !x.scores[k]) ? "Score every item (1–5)." : !x.strengths || !x.improvements ? "Write the strengths and areas to improve." : a.kind === "monitor" && !x.monSummary ? "Write the performance summary for the monitoring period." : null;
     const err = miss || (!x.decision && !apV2(a) ? "Choose the recommendation." : !x.sessionDate ? "Enter the session date — share it during or right after the meeting." : x.sessionDate > today() ? "The session date can't be in the future." : null);
     if(err){ S.ui.apErr = err; renderModal(); return; }
     x.status = "shared"; x.sharedAt = now; x.history.push({at:now, by, action:"shared in session", note:`Session ${x.sessionDate}${x.decision ? " · " + x.decision : ""}`});
@@ -2445,16 +2457,14 @@ async function apAck(id){
   if(ok){ S.modal = null; renderModal(); render(); }
 }
 async function apSign(id){
-  const a = apOf(id); if(!a || !isMgmt() || !["shared","acknowledged"].includes(a.status)) return;
+  const a = apOf(id); if(!a || !isMgmt() || !["shared","acknowledged"].includes(a.status) || isSal(a)) return;
   const k = "ap-" + id, now = new Date().toISOString(), by = S.realEmpId || S.me, e = emp(a.empId);
   const x = Object.assign(clone(a), {status:"closed", hrDecision:dv(k, "hrDecision", a.decision), hrNote:String(dv(k, "hrNote", "") || "").trim().slice(0, 2000), hrBy:by, hrAt:now, closedAt:now});
-  if(a.kind === "midterm"){ const r = dv(k, "hrRaise", a.raisePct ?? ""); x.hrRaise = r === "" || r == null ? null : Number(r); }
-  x.history = (a.history || []).concat([{at:now, by, action:"signed off", note:x.hrDecision + (x.hrRaise != null && a.kind === "midterm" ? ` · ${x.hrRaise}%` : "")}]);
+  x.history = (a.history || []).concat([{at:now, by, action:"signed off", note:x.hrDecision}]);
   const d = x.hrDecision || "", fu = [];
   if(a.kind === "probation" && a.stage === "final" && /^Extend/.test(d)) fu.push([`Probation extended — prepare extension letter for ${e?.name}${a.newEndDate ? ` (until ${fmt(a.newEndDate)})` : ""}`, today()]);
   else if(a.kind === "probation" && a.stage === "final") fu.push(/^(Not pass|Do not confirm)/.test(d) ? [`End of probation letter — ${e?.name}`, addMonths(e?.joinDate || today(), 3)] : [`Issue employment contract — ${e?.name} (passed probation)`, addMonths(e?.joinDate || today(), 3)]);
   if(a.kind === "renewal") fu.push(/^Do not/.test(d) ? [`Non-renewal notice — ${e?.name}`, addDays(e?.contract?.end || today(), -30)] : [`Prepare ${/permanent/i.test(d) ? "PKWTT" : "renewal"} contract — ${e?.name}${x.renewMonths ? ` (${x.renewMonths} months)` : ""}`, addDays(e?.contract?.end || today(), -30)]);
-  if(a.kind === "midterm" && x.hrRaise) fu.push([`Process salary increase ${x.hrRaise}% — ${e?.name}`, addDays(today(), 14)]);
   const ok = await run(async () => {
     await store.put("appraisals", x);
     for(const [title, date] of fu) await store.put("reminders", {id:uid("m"), title, date:[date, today()].sort()[1], type:"contract", empId:a.empId, audience:["hrd"], note:`From ${apTitle(a)} signed off by ${nm(by)}.`, done:false, createdBy:by});
@@ -2463,6 +2473,132 @@ async function apSign(id){
     audit("review_signed_off", nm(a.empId), `${apTitle(a)} · ${x.hrDecision}`);
   }, `Signed off.${fu.length ? ` ${fu.length} follow-up reminder(s) added for HR.` : ""}`);
   if(ok){ S.modal = null; delete S.drafts[k]; renderModal(); render(); }
+}
+/* ---------- confidential salary (collection "salary", migration 0015 — HRD, Finance and the General Manager only) ----------
+   salary/<empId>        {history:[{id, from, basic, transport, source:"contract"|"raise", ref, by, at}]} — Year 1 from the contract,
+                         later years only from an approved salary review
+   salary/raise~<apId>   HRD's proposal for a salary review → General Manager: {apId, empId, status:"gm"|"approved"|"rejected",
+                         old:{basic, transport}, pct, basic, transport, from, hrBy, hrAt, hrNote, gmBy, gmAt, gmNote}
+   The review itself (appraisals/…) is readable by the employee, so it never holds amounts; notifications and emails carry none either. */
+const isGMe = () => { const m = emp(S.realEmpId || S.me); return isGM() || (!!m && (cfg().gmApprover === m.id || jobAccess(jobOf(m)) === "gm")); };
+const seeSalary = () => isHR() || isPayroll() || isGMe();
+const salDoc = id => (S.R.salary || []).find(x => x.id === id) || null;
+const salHist = empId => (salDoc(empId)?.history || []).slice().sort((a, b) => a.from.localeCompare(b.from) || String(a.at || "").localeCompare(String(b.at || "")));
+const salaryAt = (empId, date) => { const h = salHist(empId).filter(x => x.from <= date); return h[h.length - 1] || null; };
+const raiseOf = apId => salDoc("raise~" + apId);
+const rpIn = v => Math.max(0, Math.round(Number(String(v ?? "").replace(/[^\d]/g, "")) || 0));
+const financeTeam = () => { const f = activeE().filter(x => !x.system && x.payroll); return f.length ? f : activeE().filter(x => !x.system && x.role === "hrd"); };
+async function salaryAdd(empId, entry){
+  const d = clone(salDoc(empId) || {id:empId, empId, history:[]});
+  d.history = (d.history || []).filter(x => !(x.from === entry.from && x.source === entry.source)).concat([entry]).sort((a, b) => a.from.localeCompare(b.from));
+  d.updatedAt = new Date().toISOString(); d.updatedBy = S.realEmpId || S.me; await store.put("salary", d);
+}
+/* HRD's salary decision form (inside a salary review) */
+function apSalForm(a, k){
+  const e = emp(a.empId) || {}, cur = salaryAt(a.empId, today());
+  const old = cur ? {basic:Number(cur.basic) || 0, transport:Number(cur.transport) || 0} : {basic:rpIn(dv(k, "oldBasic", "")), transport:rpIn(dv(k, "oldTransport", ""))};
+  const pct = Number(String(dv(k, "pct", "")).replace(",", ".")) || 0, over = rpIn(dv(k, "newBasic", ""));
+  const basic = over || (old.basic ? Math.round(old.basic * (1 + pct / 100)) : 0), pctEff = over && old.basic ? Math.round((over / old.basic - 1) * 10000) / 100 : pct;
+  const tr = dv(k, "newTransport", ""), transport = tr === "" ? old.transport : rpIn(tr);
+  let f0 = e.contract?.start ? addMonths(e.contract.start, 12) : ""; if(!f0 || f0 < today()) f0 = addMonths(today().slice(0, 7) + "-01", 1);
+  return {dec:dv(k, "salDec", ""), cur, old, pct:pctEff, basic, transport, from:dv(k, "salFrom", f0), months:Math.min(12, Math.max(1, Number(dv(k, "monMonths", 3)) || 3)), note:String(dv(k, "salNote", "") || "").trim().slice(0, 2000)};
+}
+function apSalBlock(a, k){
+  const r = raiseOf(a.id), gm = gmApprover(emp(a.empId)), money = rp;
+  const rows = x => `<div class="kv ap-kv"><div><span>Current salary</span>${money(x.old.basic)} basic · ${money(x.old.transport)} transport + phone</div>
+      <div><span>New salary</span><b>${money(x.basic)}</b> basic (${x.pct >= 0 ? "+" : ""}${x.pct}%) · ${money(x.transport)} transport + phone</div><div><span>Effective from</span>${fmt(x.from)}</div></div>`;
+  if(["shared","acknowledged"].includes(a.status)){
+    if(!isHR()) return `<div class="note">${ic("info")}<div>Waiting for HRD's salary decision.</div></div>`;
+    const f = apSalForm(a, k), opt = (v, l, h) => `<label class="chk"><input type="radio" name="salDec" value="${v}" data-rerender="1" ${f.dec === v ? "checked" : ""}><span><b>${l}</b><br><span class="small muted">${h}</span></span></label>`;
+    return `<div class="card" style="border-color:var(--warn,#b26205)"><div class="card-b stack"><b>HRD · salary decision <span class="tag">confidential</span></b>
+      ${a.status === "shared" ? `<p class="small muted" style="margin:0">${esc(first(a.empId))} hasn't acknowledged yet (shared ${fmt((a.sharedAt || "").slice(0, 10))}). You can still decide.</p>` : ""}
+      <p class="small muted" style="margin:0">Supervisor's recommendation: <b>${esc(a.decision || "—")}</b>${a.overall ? ` · score ${Number(a.overall).toFixed(2)} (${esc(a.band || "")})` : ""}. Amounts are seen only by HRD, Finance and the General Manager.</p>
+      <div class="stack" style="gap:8px">${opt("raise", "Recommend a salary increase", `Goes to the General Manager${gm ? ` (${esc(gm.name)})` : ""} for approval, then to Finance.`)}${opt("monitor", "Monitor first", "No decision yet — the supervisor reviews again after the monitoring period.")}${opt("none", "No salary increase", "The review is closed.")}</div>
+      ${f.dec === "raise" ? `${f.cur ? "" : `<div class="note warn">${ic("info")}<div>No salary is recorded for ${esc(first(a.empId))} yet — enter the current one (it is saved with the decision).</div></div>
+        <div class="fields"><label class="f"><span>Current basic salary (Rp)</span><input type="text" inputmode="numeric" name="oldBasic" data-rerender="1" value="${esc(dv(k, "oldBasic", ""))}"></label><label class="f"><span>Current transport + phone (Rp)</span><input type="text" inputmode="numeric" name="oldTransport" data-rerender="1" value="${esc(dv(k, "oldTransport", ""))}"></label></div>`}
+        <div class="fields"><label class="f"><span>Increase (%)</span><input type="number" name="pct" min="0" max="100" step="0.5" data-rerender="1" value="${esc(dv(k, "pct", ""))}"><small>Basic salary now ${f.old.basic ? money(f.old.basic) : "—"}</small></label>
+          <label class="f"><span>New basic salary (Rp)</span><input type="text" inputmode="numeric" name="newBasic" data-rerender="1" placeholder="${f.basic ? String(f.basic) : ""}" value="${esc(dv(k, "newBasic", ""))}"><small>Leave empty to use the % · ${f.basic ? `<b>${money(f.basic)}</b> (${f.pct}%)` : "—"}</small></label>
+          <label class="f"><span>New transport + phone (Rp)</span><input type="text" inputmode="numeric" name="newTransport" data-rerender="1" placeholder="${f.old.transport ? String(f.old.transport) : ""}" value="${esc(dv(k, "newTransport", ""))}"><small>Empty = unchanged</small></label>
+          <label class="f"><span>Effective from</span><input type="date" name="salFrom" value="${esc(f.from)}"><small>Usually the start of the next contract year</small></label></div>` : ""}
+      ${f.dec === "monitor" ? `<div class="fields"><label class="f"><span>Monitoring period</span><select name="monMonths">${[1,2,3,4,5,6,9,12].map(m => `<option value="${m}" ${f.months === m ? "selected" : ""}>${m} month${m > 1 ? "s" : ""}</option>`).join("")}</select><small>${esc(first(a.reviewerId))} gets a new review task at the end, due ${fmt(addMonths(today(), f.months))}.</small></label></div>` : ""}
+      <label class="f"><span>HR note (only HRD, Finance and the GM see it)</span><textarea name="salNote">${esc(dv(k, "salNote", ""))}</textarea></label>
+      <div><button class="btn pri" type="button" data-act="sal-hr" data-id="${esc(a.id)}" ${f.dec ? "" : "disabled"}>${ic(f.dec === "raise" ? "mail" : "check")}${f.dec === "raise" ? "Send to the General Manager" : f.dec === "monitor" ? "Start monitoring" : f.dec === "none" ? "Close — no increase" : "Choose a decision"}</button></div></div></div>`;
+  }
+  if(a.status === "gm"){
+    if(!seeSalary() || !r) return `<div class="note">${ic("clock")}<div>Waiting for the General Manager's decision.</div></div>`;
+    return `<div class="card" style="border-color:var(--pri)"><div class="card-b stack"><b>General Manager approval <span class="tag">confidential</span></b>${rows(r)}
+      <p class="small muted" style="margin:0">Recommended by ${esc(nm(r.hrBy))} on ${fmt((r.hrAt || "").slice(0, 10))}${r.hrNote ? ` — “${esc(r.hrNote)}”` : ""}.</p>
+      ${isGMe() ? `<label class="f"><span>Your note (needed when you decline)</span><textarea name="gmNote">${esc(dv(k, "gmNote", ""))}</textarea></label>
+        <div class="row"><button class="btn pri" type="button" data-act="sal-gm" data-v="ok" data-id="${esc(a.id)}">${ic("check")}Approve the increase</button><button class="btn" type="button" data-act="sal-gm" data-v="no" data-id="${esc(a.id)}">${ic("x")}Decline</button></div>`
+        : `<p class="small muted" style="margin:0">Waiting for ${gm ? esc(gm.name) : "the General Manager"}.</p>`}</div></div>`;
+  }
+  if(a.status === "closed") return `<div class="note">${ic("shield")}<div><b>${esc(a.hrDecision || "Closed")}</b>${a.closedAt ? ` · ${fmt(a.closedAt.slice(0, 10))}` : ""}${seeSalary() && r ? `<br><span class="tag">confidential</span> ${r.status === "approved" ? `Increase approved by ${esc(nm(r.gmBy))}: ${money(r.old.basic)} → <b>${money(r.basic)}</b> basic (+${r.pct}%), transport + phone ${money(r.transport)}, from ${fmt(r.from)}.` : r.status === "rejected" ? `Increase declined by ${esc(nm(r.gmBy))}${r.gmNote ? ` — “${esc(r.gmNote)}”` : ""}.` : r.status === "none" ? `No salary increase (HR ${esc(nm(r.hrBy))}).` : r.status === "monitor" ? `Monitoring for ${r.months} month(s) before deciding (HR ${esc(nm(r.hrBy))}).` : ""}${r.hrNote ? `<br>HR note: ${esc(r.hrNote)}` : ""}` : ""}</div></div>`;
+  return "";
+}
+async function apSalHR(id){
+  const a = apOf(id); if(!a || !isHR() || !isSal(a) || !["shared","acknowledged"].includes(a.status)) return;
+  const k = "ap-" + id, f = apSalForm(a, k), by = S.realEmpId || S.me, now = new Date().toISOString(), e = emp(a.empId);
+  const err = !f.dec ? "Choose a decision." : f.dec === "raise" && !f.old.basic ? "Enter the current basic salary." : f.dec === "raise" && f.basic <= f.old.basic ? "The new basic salary must be higher than the current one." : f.dec === "raise" && !/^\d{4}-\d{2}-\d{2}$/.test(f.from) ? "Choose the date the new salary starts." : null;
+  if(err){ S.ui.apErr = err; renderModal(); return; }
+  const x = clone(a); x.hrBy = by; x.hrAt = now; let msg = "";
+  const ok = await run(async () => {
+    if(f.dec === "raise"){
+      const gm = gmApprover(e);
+      if(!f.cur) await salaryAdd(a.empId, {id:uid("s"), from:e?.contract?.start || e?.joinDate || today(), basic:f.old.basic, transport:f.old.transport, source:"contract", ref:"entered at salary review", by, at:now});
+      await store.put("salary", {id:"raise~" + a.id, apId:a.id, empId:a.empId, status:"gm", old:f.old, pct:f.pct, basic:f.basic, transport:f.transport, from:f.from, hrBy:by, hrAt:now, hrNote:f.note, gmId:gm?.id || null});
+      Object.assign(x, {status:"gm", hrDecision:"Waiting for the final decision"}); x.history = (a.history || []).concat([{at:now, by, action:"HR recommended an increase", note:"sent to the General Manager"}]);
+      await store.put("appraisals", x);
+      if(gm) await notify(gm.id, "A salary review is waiting for your approval", `Recommended by ${nm(by)} (HRD) · open it in the HRM`, "reviews", a.id, "salary_gm",
+        {heading:"A salary increase is waiting for your approval", intro:`${nm(by)} (HRD) recommends a salary increase for ${nm(a.empId)}. The amount is in the HRM — it isn't sent by email because it's confidential.`, rows:[["Employee", nm(a.empId)], ["Review", apTitle(a)]], tone:"info", cta:{label:"Open the review", go:"reviews", ref:a.id}});
+      msg = gm ? `Sent to ${gm.name} for approval.` : "Saved — but no General Manager is set (Settings → Approval Flows).";
+    } else if(f.dec === "none"){
+      Object.assign(x, {status:"closed", closedAt:now, hrDecision:"Salary review completed"}); x.history = (a.history || []).concat([{at:now, by, action:"closed by HR", note:""}]);
+      await store.put("salary", {id:"raise~" + a.id, apId:a.id, empId:a.empId, status:"none", old:f.old, pct:0, basic:f.old.basic, transport:f.old.transport, from:"", hrBy:by, hrAt:now, hrNote:f.note});
+      await store.put("appraisals", x); msg = "Closed — no salary increase.";
+    } else {
+      const root = a.root || a.id, n = apAll().filter(z => (z.root || z.id) === root && z.kind === "monitor").length + 1, due = addMonths(today(), f.months);
+      Object.assign(x, {status:"closed", closedAt:now, hrDecision:`Follow-up review in ${f.months} month${f.months > 1 ? "s" : ""}`});
+      await store.put("salary", {id:"raise~" + a.id, apId:a.id, empId:a.empId, status:"monitor", months:f.months, old:f.old, pct:0, basic:f.old.basic, transport:f.old.transport, from:"", hrBy:by, hrAt:now, hrNote:f.note}); x.history = (a.history || []).concat([{at:now, by, action:"monitoring", note:`${f.months} month(s), follow-up due ${due}`}]);
+      await store.put("appraisals", x);
+      const m = {id:`${root}~m${n}`, kind:"monitor", root, parent:a.id, cycle:a.cycle, empId:a.empId, reviewerId:a.reviewerId, opensAt:addDays(due, -7), due, status:"scheduled", createdAt:now, createdBy:by, history:[{at:now, by, action:"scheduled", note:`Monitoring ${f.months} month(s) after ${apTitle(a)}`}]};
+      m.title = apTitle(m); await store.put("appraisals", m);
+      if(a.reviewerId) await notify(a.reviewerId, `Salary review follow-up for ${nm(a.empId)} on ${fmt(due)}`, `HR chose ${f.months} month(s) of monitoring. You'll review ${first(a.empId)} again with a performance summary.`, "reviews", m.id, "appraisal_due",
+        {heading:"Monitoring follow-up scheduled", intro:`HR decided to monitor ${nm(a.empId)} for ${f.months} month${f.months > 1 ? "s" : ""} before deciding on a salary increase. Near ${fmt(due)} you'll review ${first(a.empId)} again and summarise the performance during this period.`, rows:[["Employee", nm(a.empId)], ["Follow-up due", fmt(due)]], tone:"info", cta:{label:"Open my reviews", go:"reviews", ref:m.id}});
+      msg = `Monitoring for ${f.months} month(s) — ${first(a.reviewerId)} reviews again on ${fmt(due)}.`;
+    }
+    audit("salary_review_hr", nm(a.empId), `${apTitle(a)} · ${f.dec}`);
+  }, () => msg);
+  if(ok){ S.modal = null; delete S.drafts[k]; S.ui.apErr = ""; renderModal(); render(); }
+}
+async function apSalGM(id, yes){
+  const a = apOf(id), r = raiseOf(id); if(!a || a.status !== "gm" || !r || !isGMe()) return;
+  const k = "ap-" + id, note = String(dv(k, "gmNote", "") || "").trim().slice(0, 2000), by = S.realEmpId || S.me, now = new Date().toISOString();
+  if(!yes && !note){ S.ui.apErr = "Write a short note why the increase is declined."; renderModal(); return; }
+  const x = Object.assign(clone(a), {status:"closed", closedAt:now, hrDecision:"Salary review completed"});
+  x.history = (a.history || []).concat([{at:now, by, action:yes ? "approved by the GM" : "declined by the GM", note:""}]);
+  const ok = await run(async () => {
+    await store.put("salary", Object.assign(clone(r), {status:yes ? "approved" : "rejected", gmBy:by, gmAt:now, gmNote:note}));
+    if(yes) await salaryAdd(a.empId, {id:uid("s"), from:r.from, basic:r.basic, transport:r.transport, source:"raise", ref:a.id, by, at:now});
+    await store.put("appraisals", x);
+    if(yes) for(const f of financeTeam()) if(f.id !== by) await notify(f.id, "A salary increase was approved", "Open Payroll → Salaries for the employee and the amount", "payroll", a.id, "salary_raise",
+      {heading:"Salary increase approved", intro:`The General Manager approved a salary increase for ${nm(a.empId)}. The new amount is in the HRM (Payroll → Salaries) and is used in the salary template from ${fmt(r.from)}. It isn't written in this email because it's confidential.`, rows:[["Employee", nm(a.empId)], ["Effective from", fmt(r.from)], ["Approved by", nm(by)]], tone:"ok", cta:{label:"Open Payroll", go:"payroll", ref:""}});
+    if(r.hrBy && r.hrBy !== by) await notify(r.hrBy, "The General Manager decided on a salary review", "Open the review to see the decision", "reviews", a.id, "salary_result");
+    audit(yes ? "salary_raise_approved" : "salary_raise_declined", nm(a.empId), `${apTitle(a)} · from ${r.from}`);
+  }, yes ? "Approved — Finance was notified." : "Declined — HRD was notified.");
+  if(ok){ S.modal = null; delete S.drafts[k]; S.ui.apErr = ""; renderModal(); render(); }
+}
+/* Payroll → Salaries: current salary per employee and the increases (HRD + Finance) */
+function paySalariesBody(){
+  const L = activeE().filter(e => !e.system && coOk(e, S.ui.payCo)).sort((a, b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name));
+  const raises = (S.R.salary || []).filter(x => String(x.id).startsWith("raise~")).sort((a, b) => String(b.gmAt || b.hrAt || "").localeCompare(String(a.gmAt || a.hrAt || "")));
+  const st = {gm:["Waiting GM","p-pending"], approved:["Approved","p-approved"], rejected:["Declined by GM","p-rejected"], none:["No increase","p-neutral"], monitor:["Monitoring","p-info"]};
+  return `<div class="card-b stack"><div class="note">${ic("shield")}<div>Confidential — only HRD, Finance and the General Manager can see salaries. Year 1 comes from the contract; later years only from an approved salary review. The salary template fills Basic Salary and Transport + Phone from here.</div></div>
+    ${COS().length ? `<label class="f" style="max-width:280px"><span>Company</span>${coSel("pay-co", S.ui.payCo || "")}</label>` : ""}</div>
+    <div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th class="r">Basic salary</th><th class="r">Transport + phone</th><th>Since</th><th>Source</th></tr></thead><tbody>
+    ${L.map(e => { const c = salaryAt(e.id, today()), nx = salHist(e.id).find(x => x.from > today());
+      return `<tr><td class="wide">${who(e.id, [coCode(e), divOf(e)].filter(Boolean).join(" · "))}</td><td data-l="Basic" class="r num">${c ? rp(c.basic) : `<span class="muted">not recorded</span>`}${nx ? `<span class="small muted" style="display:block">→ ${rp(nx.basic)} from ${fmt(nx.from)}</span>` : ""}</td><td data-l="Transport" class="r num">${c ? rp(c.transport) : "—"}</td><td data-l="Since" class="small">${c ? fmt(c.from) : "—"}</td><td data-l="Source" class="small muted">${c ? (c.source === "raise" ? "Salary review" : "Contract") : ""}</td></tr>`; }).join("")}</tbody></table></div>
+    <div class="card-h" style="border-top:1px solid var(--line)"><h2>Salary reviews</h2><span class="tag">${raises.length}</span></div>
+    ${raises.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th class="r">Basic</th><th class="r">Transport + phone</th><th>From</th><th>Status</th><th>Decided</th></tr></thead><tbody>${raises.map(r => `<tr class="click" data-act="ap-open" data-id="${esc(r.apId)}"><td class="wide">${who(r.empId, "")}</td><td data-l="Basic" class="r num">${["gm","approved","rejected"].includes(r.status) ? `${rp(r.old?.basic)} → <b>${rp(r.basic)}</b> <span class="small muted">+${r.pct}%</span>` : rp(r.old?.basic)}</td><td data-l="Transport" class="r num">${rp(r.transport)}</td><td data-l="From">${r.from ? fmt(r.from) : r.status === "monitor" ? `${r.months} month(s)` : "—"}</td><td data-l="Status"><span class="pill ${(st[r.status] || st.gm)[1]}">${(st[r.status] || st.gm)[0]}</span></td><td data-l="Decided" class="small muted">${r.gmAt ? `${esc(nm(r.gmBy))} · ${fmt(r.gmAt.slice(0, 10))}` : `HR ${esc(nm(r.hrBy))} · ${fmt((r.hrAt || "").slice(0, 10))}`}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No salary reviews decided yet.</div>`}`;
 }
 async function apReassign(id){
   const a = apOf(id), to = document.getElementById("ap-reviewer")?.value; if(!a || !isMgmt() || !to || to === a.reviewerId) return;
@@ -3628,8 +3764,8 @@ function vPayroll(){
   const tab = S.ui.paytab || "runs";
   const head = `<div class="page-h"><div><h1>Payroll</h1><p>Upload the month's salary sheet, check it, and publish password-protected payslips to every employee's profile. Employees download them from My Payslips.</p></div>
     <div class="row"><label class="f" style="width:170px;margin:0"><span class="small">Salary month</span><input type="month" id="pay-tpl-month" value="${esc(payMonth())}"></label><button class="btn" type="button" data-act="pay-tpl" title="Salary sheet for ${esc(periodLabel(payMonth()))} with each person's attendance recap">${ic("doc")}Salary template</button><button class="btn pri" type="button" data-act="pay-upload">${ic("upload")}Upload salaries</button></div></div>`;
-  const tabs = `<section class="card"><div class="tabs" role="tablist" style="padding:0 14px">${[["runs","Payslips"],["log","Upload history"],["settings","Payslip layout"]].map(([k,l]) => `<button type="button" role="tab" data-act="paytab" data-v="${k}" aria-selected="${tab===k}">${l}</button>`).join("")}</div>`;
-  return head + (S.ui.payUp ? payUploadPanel() : "") + tabs + (tab === "settings" ? paySettingsBody() : tab === "log" ? `<div class="card-b">${logList("payruns")}</div>` : payRunsBody()) + `</section>`;
+  const tabs = `<section class="card"><div class="tabs" role="tablist" style="padding:0 14px">${[["runs","Payslips"],["salaries","Salaries"],["log","Upload history"],["settings","Payslip layout"]].map(([k,l]) => `<button type="button" role="tab" data-act="paytab" data-v="${k}" aria-selected="${tab===k}">${l}</button>`).join("")}</div>`;
+  return head + (S.ui.payUp ? payUploadPanel() : "") + tabs + (tab === "settings" ? paySettingsBody() : tab === "salaries" ? paySalariesBody() : tab === "log" ? `<div class="card-b">${logList("payruns")}</div>` : payRunsBody()) + `</section>`;
 }
 function payRunsBody(){
   const slips = S.R.payslips || [], periods = [...new Set(slips.map(x => x.period))].sort().reverse();
@@ -3695,7 +3831,9 @@ async function payTemplate(){
     const items = c.income.map(k => ["i", k]).concat(c.deduction.map(k => ["d", k])), bk = items.map(([, k]) => payBpjsKey(k)), off = PAY_FIXED.length;
     const rows = list.map(e => { const v = bpjsAmounts(e.id), bd = bankOf(e.id);
       return [e.empNo, e.name, "", divOf(e), privOf(e.id).contract?.type || ""]   /* Status = contract type only; empty when no contract is recorded */
-        .concat(bk.map(x => x && v && x[1] !== "all" ? (v[x[0] + x[1]] || "") : ""), [bd?.bank || "", bd?.account || "", bd?.account ? (bd.holder || e.name) : ""], [coOf(e)?.name || ""]); });
+        .concat(bk.map((x, j) => { const nmI = items[j][1], sal = items[j][0] === "i" && seeSalary() ? salaryAt(e.id, `${ym}-${String(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate()).padStart(2, "0")}`) : null;
+          if(sal && /^basic/i.test(nmI)) return sal.basic || ""; if(sal && /transport/i.test(nmI)) return sal.transport || "";   /* from the contract / salary reviews (confidential) */
+          return x && v && x[1] !== "all" ? (v[x[0] + x[1]] || "") : ""; }), [bd?.bank || "", bd?.account || "", bd?.account ? (bd.holder || e.name) : ""], [coOf(e)?.name || ""]); });
     const ws = X.utils.aoa_to_sheet([["Salary month", ym, periodLabel(ym)], groups].concat([head], rows));
     const colOf = (prog, part) => bk.findIndex(x => x && x[0] === prog && x[1] === part);
     rows.forEach((row, ri) => { const R0 = ri + 3; bk.forEach((x, j) => { if(!x || x[1] !== "all") return; const a = colOf(x[0], "staff"), b = colOf(x[0], "co"), v = bpjsAmounts(list[ri].id); if(a < 0 || b < 0) { if(v) ws[X.utils.encode_cell({r:R0, c:off + j})] = {t:"n", v:v[x[0] + "staff"] + v[x[0] + "co"]}; return; }
@@ -4772,6 +4910,8 @@ function mContract(){
     
     <label class="f"><span>Start</span><input type="date" name="start" value="${esc(start)}"></label>
     ${type !== "PKWTT" ? `<label class="f"><span>End</span><input type="date" name="end" value="${esc(dv(k,"end", addDays(start, type==="Probation"?90:365)))}"></label>` : ""}</div>
+    ${seeSalary() ? (() => { const cur = salaryAt(e.id, today()); return `<div class="fields"><label class="f"><span>Basic salary (Rp)</span><input type="text" inputmode="numeric" name="salBasic" placeholder="e.g. 4500000" value="${esc(dv(k,"salBasic", cur?.basic ?? ""))}"><small>Confidential — only HRD, Finance and the GM see it. Year 1 of this contract; later years come from the salary review.</small></label>
+      <label class="f"><span>Transport + phone (Rp)</span><input type="text" inputmode="numeric" name="salTransport" placeholder="e.g. 500000" value="${esc(dv(k,"salTransport", cur?.transport ?? ""))}"></label></div>`; })() : ""}
     <label class="chk"><input type="checkbox" name="status" ${dv(k,"status",true)?"checked":""}><span>Set employee status to ${type === "Probation" ? "Probation" : "Active"}</span></label>
     ${grantFields(e, k, type)}
     ${dv(k,"grant",true) && (e.contracts || []).length ? (() => { const exp = expiring(e), carry = typesFor(e).filter(([x,t]) => t.track && t.carry).map(([x,t]) => [t.name, balance(e.id, x).avail]).filter(([, v]) => v > 0);
@@ -4791,6 +4931,7 @@ async function saveContract(){
   const c = {type, no:(dv(k,"no","")||"").trim(), start, end: type === "PKWTT" ? null : dv(k,"end", addDays(start, type==="Probation"?90:365))};
   if(c.end && c.end < c.start){ toast("End date must be after the start date."); return; }
   const gon = !!dv(k,"grant",true), exp = gon ? expiring(e) : [], at = c.start <= today() ? today() : c.start;
+  const salB = seeSalary() ? rpIn(dv(k,"salBasic","")) : 0, salT = seeSalary() ? rpIn(dv(k,"salTransport","")) : 0;
   const x0 = exp.map(([t, v]) => ({id:uid("g"), date:at, type:t, delta:-v, reason:`Unused ${LT()[t].name} expired at contract renewal (not carried over)`, by:S.me}));
   e.contract = c; e.contracts = (e.contracts||[]).concat([c]); if(dv(k,"status",true)) e.status = type === "Probation" ? "Probation" : "Active";
   e.quotaLog = (e.quotaLog||[]).concat(x0);
@@ -4798,7 +4939,9 @@ async function saveContract(){
   e.quotaLog = (e.quotaLog||[]).concat(g);
   e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`New ${type} contract: ${fmt(c.start)}${c.end?" – "+fmt(c.end):" (permanent)"}.${g.length ? " Leave quota added: " + g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ") + "." : ""}${x0.length ? " Expired (not carried over): " + x0.map(x => `${LT()[x.type].name} ${x.delta}`).join(", ") + "." : ""}`}]);
   S.modal = null; delete S.drafts[k];
-  await run(async () => { await store.put("employees", e); audit("contract_added", `${e.empNo} ${e.name}`, `${type} ${c.start}..${c.end || "permanent"}${g.length ? " · quota +" + g.map(x => x.type + " " + x.delta).join(", ") : ""}`); await notify(e.id, "Your contract was updated", `${type}${c.end ? " until "+fmt(c.end) : " (permanent)"}${g.length ? " · leave quota added" : ""}`, "profile", e.id, "contract",
+  await run(async () => { await store.put("employees", e);
+    if(salB){ const cur = salaryAt(e.id, c.start); if(!cur || cur.basic !== salB || (cur.transport || 0) !== salT || cur.from !== c.start) await salaryAdd(e.id, {id:uid("s"), from:c.start, basic:salB, transport:salT, source:"contract", ref:`${type} ${c.start}`, by:S.realEmpId || S.me, at:new Date().toISOString()}); }
+    audit("contract_added", `${e.empNo} ${e.name}`, `${type} ${c.start}..${c.end || "permanent"}${g.length ? " · quota +" + g.map(x => x.type + " " + x.delta).join(", ") : ""}`); await notify(e.id, "Your contract was updated", `${type}${c.end ? " until "+fmt(c.end) : " (permanent)"}${g.length ? " · leave quota added" : ""}`, "profile", e.id, "contract",
     {heading:"Your contract was updated", intro:`HR recorded a ${e.contracts.length > 1 ? "contract renewal" : "new contract"} on your profile.`, rows:[["Type", type], ["Start", fmt(c.start)], ["End", c.end ? fmt(c.end) : "Permanent"]].concat(g.length ? [["Leave quota added", g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ")]] : []), cta:{label:"View my contract", go:"profile", ref:e.id}}); }, g.length ? "Contract saved and leave quota added." : "Contract saved.");
 }
 
@@ -5773,6 +5916,8 @@ document.addEventListener("click", async ev => {
     case "ap-open": S.ui.apErr = ""; S.modal = {kind:"appr", id}; renderModal(); return;
     case "ap-save": await apSave(id, false); return;
     case "ap-share": await apSave(id, true); return;
+    case "sal-hr": await apSalHR(id); return;
+    case "sal-gm": await apSalGM(id, v === "ok"); return;
     case "ap-ack": await apAck(id); return;
     case "ap-sign": await apSign(id); return;
     case "ap-reassign": await apReassign(id); return;
