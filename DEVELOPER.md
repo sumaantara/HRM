@@ -207,3 +207,7 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 - **salary**: nobody (HRD, GM) writes their own salary docs.
 - **apprr/<appraisal id>**: the Retain vs Replace content (`rrv`, `rrRole`, `rrPct`, `rrBand`, `rrT2`) — reviewer, supervisors up the line, HRD, GM; never the employee. The appraisal keeps only status, decision and session; the employee sees a confidential note (`rrHidden`). `rrSrc(a)` reads the content (falls back to old drafts that had it on the appraisal).
 - **Salary upload** (Payroll → Salaries, HRD): template + upload (Employee ID, Basic Salary, Transport + Phone, Effective from); own row skipped.
+
+### v4.38.2 — unpaid leave deduction
+- Deduction column "Unpaid Leave" (added to `PAY_DEFAULT.deduction`). Salary template fills it with `unpaidPayFor(e, ym)` = basic salary ÷ `effDays(e, ym)` × approved unpaid leave days of that month (`leaveMonth(e, ym).unpaid`, working days).
+- Overtime pay is computed on the month's total approved hours (`otPayFor`), rounded once.

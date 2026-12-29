@@ -438,7 +438,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.38.1", SCHEMA = 2;
+const APP_VERSION = "4.38.2", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -2340,6 +2340,8 @@ function effDays(e, ym){
 }
 /* pay for one line (only for people who may see salaries) */
 function otLinePay(e, ln, pm){ const sal = salaryAt(e.id, monthEnd(pm)); if(!sal?.basic) return null; return Math.round(Number(ln.ok ?? ln.hours) / OT_H * sal.basic / effDays(e, pm)); }
+/* unpaid leave deduction: basic salary ÷ effective days × approved unpaid leave days (working days) in the month */
+function unpaidPayFor(e, ym, sal){ const d = leaveMonth(e, ym).unpaid || 0; sal = sal || salaryAt(e.id, monthEnd(ym)); return d && sal?.basic ? Math.round(sal.basic / effDays(e, ym) * d) : 0; }
 /* total approved hours of the month ÷ 7.5 × basic salary ÷ effective days — rounded once, on the total */
 function otPayFor(empId, ym){ const e = emp(empId); if(!e) return 0; let h = 0;
   for(const c of otAll()) if(c.empId === empId && c.status === "approved") for(const ln of c.lines || []) if(ln.pm === ym && Number(ln.ok) > 0) h += Number(ln.ok);
@@ -3951,7 +3953,7 @@ function mPhotos(){
 const isPayroll = () => { const m = realMe(); return S.mode !== "db" ? isHR() : !!(S.isOwner || m?.admin || m?.payroll || m?.role === "hrd"); };
 const PAY_DEFAULT = {company:"PT. SATU IMPIAN BERSAMA", signerName:"", signerTitle:"Accounting", prefix:"SK-PAYSLIP/OE", place:"Denpasar",
   income:["Basic Salary","Transport + Phone","Employee Incentive","Overtime","THR","Commission","BPJS TK All","BPJS Kesehatan All"],
-  deduction:["PPh 21","BPJS TK Staff","BPJS Kesehatan Staff","Loan","BPJS TK Company","BPJS Kesehatan Company"]};
+  deduction:["PPh 21","BPJS TK Staff","BPJS Kesehatan Staff","Loan","Unpaid Leave","BPJS TK Company","BPJS Kesehatan Company"]};
 // salary sheet: the row above the headers can group columns — "Penambah" (income) and "Pengurang" (deductions); every column under
 // a group becomes a payslip line, so Finance can add or rename items in the sheet itself
 const PAY_INC = /^(penambah|penerimaan|pendapatan|income|earnings?)$/i, PAY_DED = /^(pengurang|potongan|deductions?)$/i;
@@ -4289,7 +4291,8 @@ async function payTemplate(){
       return [e.empNo, e.name, "", divOf(e), privOf(e.id).contract?.type || ""]   /* Status = contract type only; empty when no contract is recorded */
         .concat(bk.map((x, j) => { const nmI = items[j][1], sal = items[j][0] === "i" && seeSalary() ? salaryAt(e.id, `${ym}-${String(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate()).padStart(2, "0")}`) : null;
           if(sal && /^basic/i.test(nmI)) return sal.basic || ""; if(sal && /transport/i.test(nmI)) return sal.transport || "";
-          if(items[j][0] === "i" && /overtime|lembur/i.test(nmI) && seeSalary()){ const p = otPayFor(e.id, ym); if(p) return p; }   /* approved overtime claims (4.36) */   /* from the contract / salary reviews (confidential) */
+          if(items[j][0] === "i" && /overtime|lembur/i.test(nmI) && seeSalary()){ const p = otPayFor(e.id, ym); if(p) return p; }   /* approved overtime claims (4.36) */
+          if(items[j][0] === "d" && /unpaid/i.test(nmI) && sal?.basic){ const p = unpaidPayFor(e, ym, sal); if(p) return p; }   /* unpaid leave (4.38.2) */   /* from the contract / salary reviews (confidential) */
           return x && v && x[1] !== "all" ? (v[x[0] + x[1]] || "") : ""; }), [bd?.bank || "", bd?.account || "", bd?.account ? (bd.holder || e.name) : ""], [coOf(e)?.name || ""]); });
     const ws = X.utils.aoa_to_sheet([["Salary month", ym, periodLabel(ym)], groups].concat([head], rows));
     const colOf = (prog, part) => bk.findIndex(x => x && x[0] === prog && x[1] === part);
