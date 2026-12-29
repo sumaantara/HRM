@@ -263,7 +263,7 @@ table.t{width:100%;border-collapse:collapse}
 .fl-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:.84rem;font-weight:600}
 .fl-count{font-family:var(--f-head);font-size:.74rem;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--line2);color:var(--ink2);flex:none}
 .fl-bar{display:flex;gap:4px;margin:10px 0 14px}.fl-bar i{flex:1;height:5px;border-radius:3px;background:var(--line2)}
-.fl-bar i.ok{background:var(--ok)}.fl-bar i.no{background:var(--bad)}.fl-bar i.cur{background:linear-gradient(90deg,var(--warn) 0 40%,var(--line2) 40%);background-size:250% 100%;animation:flpulse 1.6s ease-in-out infinite}
+.fl-bar i.ok{background:var(--ok)}.fl-bar i.no{background:var(--bad)}.fl-bar i.cur{background:linear-gradient(90deg,var(--warn) 0 40%,var(--line2) 40%);background-size:250% 100%}
 .flow.preview .fl-bar i{background:repeating-linear-gradient(90deg,var(--accent) 0 6px,transparent 6px 10px);opacity:.55}
 @keyframes flpulse{0%,100%{background-position:100% 0}50%{background-position:0 0}}
 .fl-list{list-style:none;margin:0;padding:0}
@@ -276,7 +276,7 @@ table.t{width:100%;border-collapse:collapse}
 .fl-nd .av{box-shadow:0 0 0 2px var(--sunk),0 0 0 4px var(--line2)}
 .ok>.fl-nd .av{box-shadow:0 0 0 2px var(--sunk),0 0 0 4px var(--ok)}.no>.fl-nd .av{box-shadow:0 0 0 2px var(--sunk),0 0 0 4px var(--bad)}
 .plan>.fl-nd .av{box-shadow:0 0 0 2px var(--sunk),0 0 0 4px var(--accent)}
-.cur>.fl-nd .av{box-shadow:0 0 0 2px var(--sunk),0 0 0 4px var(--warn);animation:flring 1.8s ease-out infinite}
+.cur>.fl-nd .av{box-shadow:0 0 0 2px var(--sunk),0 0 0 4px var(--warn)}
 @keyframes flring{0%{box-shadow:0 0 0 2px var(--sunk),0 0 0 4px var(--warn),0 0 0 4px var(--warn-soft)}100%{box-shadow:0 0 0 2px var(--sunk),0 0 0 4px var(--warn),0 0 0 12px transparent}}
 .fl-no{position:absolute;right:-5px;bottom:-4px;min-width:17px;height:17px;padding:0 3px;border-radius:9px;display:grid;place-items:center;font-size:.62rem;font-weight:700;background:var(--surface);border:1.5px solid var(--line2);color:var(--muted)}
 .fl-no svg{width:10px;height:10px}
