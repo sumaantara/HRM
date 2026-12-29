@@ -258,9 +258,9 @@ function hrdApprover(e){
 }
 /* the General Manager step: the GM chosen in Settings → Approval Flows, otherwise the first person whose job level has GM access */
 const gmList = () => activeE().filter(x => !x.system && (x.role === "gm" || jobAccess(jobOf(x)) === "gm"));
-function gmApprover(e){
-  const ok = x => x && x.status !== "Resigned" && x.id !== e?.id;
-  return [emp(cfg().gmApprover)].concat(gmList()).find(ok) || null;
+function gmApprover(e, notBy){
+  const ok = x => x && x.status !== "Resigned" && x.id !== e?.id, L = [emp(cfg().gmApprover)].concat(gmList());
+  return (notBy && L.find(x => ok(x) && x.id !== notBy)) || L.find(ok) || null;   // 4.37.1: not the same person who checked it, when possible
 }
 async function reassignHrdSteps(){
   let n = 0;
@@ -438,7 +438,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.37.0", SCHEMA = 2;
+const APP_VERSION = "4.37.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -2408,7 +2408,7 @@ function mOtView(){
     ${hrNow || gmNow ? `<label class="f"><span>Note ${gmNow ? "(required when rejecting)" : "(required when rejecting; shown to the employee)"}</span><textarea name="note">${esc(dv(k, "note", ""))}</textarea></label>` : ""}
     ${S.ui.otErr ? `<ul class="errs"><li>${esc(S.ui.otErr)}</li></ul>` : ""}</div>
   <div class="md-f">${hrNow ? `<button class="btn bad" type="button" data-act="ot-hr" data-v="0" data-id="${esc(c.id)}">Reject</button><button class="btn ok" type="button" data-act="ot-hr" data-v="1" data-id="${esc(c.id)}">${ic("check")}Approve ${okSum} h & send to GM</button>`
-    : gmNow ? `<button class="btn bad" type="button" data-act="ot-gm" data-v="0" data-id="${esc(c.id)}">Reject</button><button class="btn ok" type="button" data-act="ot-gm" data-v="1" data-id="${esc(c.id)}">${ic("check")}Approve</button>`
+    : gmNow && !((S.realEmpId || S.me) === c.hrBy && gmApprover(emp(c.empId), c.hrBy)?.id !== c.hrBy) ? `<button class="btn bad" type="button" data-act="ot-gm" data-v="0" data-id="${esc(c.id)}">Reject</button><button class="btn ok" type="button" data-act="ot-gm" data-v="1" data-id="${esc(c.id)}">${ic("check")}Approve</button>`
     : c.empId === S.me && c.status === "hr" ? `<button class="btn bad" type="button" data-act="ot-cancel" data-id="${esc(c.id)}">Cancel claim</button><button class="btn" type="button" data-act="close">Close</button>` : `<button class="btn" type="button" data-act="close">Close</button>`}</div></form>`;
 }
 async function otHR(id, yes){
@@ -2419,7 +2419,7 @@ async function otHR(id, yes){
   c.okTotal = otTotal(c.lines, "ok");
   if(yes && !c.okTotal){ S.ui.otErr = "No hours are approved — reject the claim instead."; renderModal(); return; }
   Object.assign(c, {hrBy:by, hrAt:now, hrNote:note, updatedAt:now});
-  const gm = gmApprover(emp(c.empId));
+  const gm = gmApprover(emp(c.empId), by);
   if(yes){ c.status = "gm"; c.gmId = gm?.id || null; } else c.status = "rejected";
   const ok = await run(async () => {
     await store.put("overtime", c);
@@ -2432,9 +2432,12 @@ async function otHR(id, yes){
 }
 async function otGM(id, yes){
   const c0 = otOf(id); if(!c0 || !isGMe() || c0.status !== "gm" || c0.empId === S.me) return;
+  if((S.realEmpId || S.me) === c0.hrBy && gmApprover(emp(c0.empId), c0.hrBy)?.id !== c0.hrBy){ toast("You checked this claim — another General Manager approves it."); return; }
   const k = "otv-" + id, note = String(dv(k, "note", "") || "").trim().slice(0, 1000), by = S.realEmpId || S.me, now = new Date().toISOString();
   if(!yes && !note){ S.ui.otErr = "Write why the claim is rejected."; renderModal(); return; }
   const c = Object.assign(clone(c0), {status:yes ? "approved" : "rejected", gmBy:by, gmAt:now, gmNote:note, updatedAt:now});
+  /* approved after that month's payroll cut-off → paid with the next payroll that is still open */
+  if(yes){ const t = today(), open = t <= cutoffOf(t.slice(0, 7)) ? t.slice(0, 7) : addMonths(t.slice(0, 7) + "-01", 1).slice(0, 7); c.lines = c.lines.map(l => l.pm < open ? Object.assign({}, l, {pm:open, pmMoved:l.pm}) : l); }
   const ok = await run(async () => {
     await store.put("overtime", c);
     await notify(c.empId, yes ? "Your overtime is approved" : "Your overtime claim was rejected", yes ? `${c.okTotal} h · paid with the ${[...new Set(c.lines.filter(l => l.ok > 0).map(l => MONL[Number(l.pm.slice(5)) - 1]))].join(" / ")} salary` : `“${note.slice(0, 100)}”`, "overtime", c.id, "ot_result",
@@ -2874,7 +2877,7 @@ function apSalBlock(a, k){
   const rows = x => `<div class="kv ap-kv"><div><span>Current salary</span>${money(x.old.basic)} basic · ${money(x.old.transport)} transport + phone</div>
       <div><span>New salary</span><b>${money(x.basic)}</b> basic (${x.pct >= 0 ? "+" : ""}${x.pct}%) · ${money(x.transport)} transport + phone</div><div><span>Effective from</span>${fmt(x.from)}</div></div>`;
   if(["shared","acknowledged"].includes(a.status)){
-    if(!isHR()) return `<div class="note">${ic("info")}<div>Waiting for HRD's salary decision.</div></div>`;
+    if(!isHR() || a.empId === (S.realEmpId || S.me)) return `<div class="note">${ic("info")}<div>Waiting for HRD's salary decision.</div></div>`;
     const f = apSalForm(a, k), opt = (v, l, h) => `<label class="chk"><input type="radio" name="salDec" value="${v}" data-rerender="1" ${f.dec === v ? "checked" : ""}><span><b>${l}</b><br><span class="small muted">${h}</span></span></label>`;
     return `<div class="card" style="border-color:var(--warn,#b26205)"><div class="card-b stack"><b>HRD · salary decision <span class="tag">confidential</span></b>
       ${a.status === "shared" ? `<p class="small muted" style="margin:0">${esc(first(a.empId))} hasn't acknowledged yet (shared ${fmt((a.sharedAt || "").slice(0, 10))}). You can still decide.</p>` : ""}
@@ -2894,7 +2897,7 @@ function apSalBlock(a, k){
     if(!seeSalary() || !r) return `<div class="note">${ic("clock")}<div>Waiting for the General Manager's decision.</div></div>`;
     return `<div class="card" style="border-color:var(--pri)"><div class="card-b stack"><b>General Manager approval <span class="tag">confidential</span></b>${rows(r)}
       <p class="small muted" style="margin:0">Recommended by ${esc(nm(r.hrBy))} on ${fmt((r.hrAt || "").slice(0, 10))}${r.hrNote ? ` — “${esc(r.hrNote)}”` : ""}.</p>
-      ${isGMe() ? `<label class="f"><span>Your note (needed when you decline)</span><textarea name="gmNote">${esc(dv(k, "gmNote", ""))}</textarea></label>
+      ${isGMe() && a.empId !== (S.realEmpId || S.me) && !((S.realEmpId || S.me) === r.hrBy && gmApprover(emp(a.empId), r.hrBy)?.id !== r.hrBy) ? `<label class="f"><span>Your note (needed when you decline)</span><textarea name="gmNote">${esc(dv(k, "gmNote", ""))}</textarea></label>
         <div class="row"><button class="btn pri" type="button" data-act="sal-gm" data-v="ok" data-id="${esc(a.id)}">${ic("check")}Approve the increase</button><button class="btn" type="button" data-act="sal-gm" data-v="no" data-id="${esc(a.id)}">${ic("x")}Decline</button></div>`
         : `<p class="small muted" style="margin:0">Waiting for ${gm ? esc(gm.name) : "the General Manager"}.</p>`}</div></div>`;
   }
@@ -2902,14 +2905,14 @@ function apSalBlock(a, k){
   return "";
 }
 async function apSalHR(id){
-  const a = apOf(id); if(!a || !isHR() || !isSal(a) || !["shared","acknowledged"].includes(a.status)) return;
+  const a = apOf(id); if(!a || !isHR() || !isSal(a) || !["shared","acknowledged"].includes(a.status) || a.empId === (S.realEmpId || S.me)) return;
   const k = "ap-" + id, f = apSalForm(a, k), by = S.realEmpId || S.me, now = new Date().toISOString(), e = emp(a.empId);
   const err = !f.dec ? "Choose a decision." : f.dec === "raise" && !f.old.basic ? "Enter the current basic salary." : f.dec === "raise" && f.basic <= f.old.basic ? "The new basic salary must be higher than the current one." : f.dec === "raise" && !/^\d{4}-\d{2}-\d{2}$/.test(f.from) ? "Choose the date the new salary starts." : null;
   if(err){ S.ui.apErr = err; renderModal(); return; }
   const x = clone(a); x.hrBy = by; x.hrAt = now; let msg = "";
   const ok = await run(async () => {
     if(f.dec === "raise"){
-      const gm = gmApprover(e);
+      const gm = gmApprover(e, by);
       if(!f.cur) await salaryAdd(a.empId, {id:uid("s"), from:e?.contract?.start || e?.joinDate || today(), basic:f.old.basic, transport:f.old.transport, source:"contract", ref:"entered at salary review", by, at:now});
       await store.put("salary", {id:"raise~" + a.id, apId:a.id, empId:a.empId, status:"gm", old:f.old, pct:f.pct, basic:f.basic, transport:f.transport, from:f.from, hrBy:by, hrAt:now, hrNote:f.note, gmId:gm?.id || null});
       Object.assign(x, {status:"gm", hrDecision:"Waiting for the final decision"}); x.history = (a.history || []).concat([{at:now, by, action:"HR recommended an increase", note:"sent to the General Manager"}]);
@@ -2937,7 +2940,8 @@ async function apSalHR(id){
   if(ok){ S.modal = null; delete S.drafts[k]; S.ui.apErr = ""; renderModal(); render(); }
 }
 async function apSalGM(id, yes){
-  const a = apOf(id), r = raiseOf(id); if(!a || a.status !== "gm" || !r || !isGMe()) return;
+  const a = apOf(id), r = raiseOf(id), me0 = S.realEmpId || S.me; if(!a || a.status !== "gm" || !r || !isGMe() || a.empId === me0) return;
+  if(me0 === r.hrBy && gmApprover(emp(a.empId), me0)?.id !== me0){ toast("You recommended this increase — another General Manager approves it."); return; }
   const k = "ap-" + id, note = String(dv(k, "gmNote", "") || "").trim().slice(0, 2000), by = S.realEmpId || S.me, now = new Date().toISOString();
   if(!yes && !note){ S.ui.apErr = "Write a short note why the increase is declined."; renderModal(); return; }
   const x = Object.assign(clone(a), {status:"closed", closedAt:now, hrDecision:"Salary review completed"});

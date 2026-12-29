@@ -196,3 +196,8 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 - `config.satDuty = {divisions, wk:{start,end,breakMin}, sat:{start,end,breakMin}}` (Settings → Working hours → Saturday duty). People of those divisions (not on shifts) are on duty when their roster doc has `days[DD] = "sat"` on that Saturday (`sdDuty`). That week: Mon–Fri use `wk`, Saturday is a working day with `sat` (`daySched`, used by `computeAtt`, `isWorkday`, overtime check). Other weeks: normal office hours.
 - Page **Saturday Duty** (`vSatDuty`, `sdToggle`): HR, supervisors up the line and chosen roster planners (`rosterFor`) tick who works which Saturday; the employee is notified (kind `roster_changed`).
 - Fix: the employee "Working days" checkboxes use `data-ewd` (v4.36.0 used `data-wd`, which is the general schedule's attribute).
+
+### v4.37.1 — audit fixes
+- `gmApprover(e, notBy)`: picks a General Manager other than the HRD person who checked / recommended (both GMs also have HRD access); the same person can't do both steps when another GM exists (salary review, overtime).
+- Nobody decides on their own salary review (HR and GM steps).
+- Overtime approved after a line's payroll cut-off: the line moves to the next open payroll month (`pm`, old month kept in `pmMoved`).
