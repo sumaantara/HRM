@@ -99,7 +99,7 @@ const DEFAULT_CONFIG = {
 /* ================= state ================= */
 const S = {
   mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],positions:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
-  R:{employees:[],private:[],personal:[],personalfiles:[],bpjs:[],bank:[],salary:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
+  R:{employees:[],private:[],personal:[],personalfiles:[],bpjs:[],bank:[],salary:[],overtime:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
   pv:{}, P:{}, prof:{}, profAsk:new Set(), errors:[], mySubs:[], uid:null, who:null, user:null, canEdit:false, canWrite:null, isOwner:false, realEmpId:null, preview:null, loadedAll:false, offline:false,
   config:clone(DEFAULT_CONFIG), me:null, view:"dashboard", prm:{}, pop:null, modal:null, drafts:{}, ui:{}, loaded:{}, q:""
 };
@@ -371,6 +371,11 @@ const NOTIFY = {
   appraisal_shared:  ["Review shared after the session", "Employee reviewed", "star", 4, true, "Performance"],
   appraisal_ack:     ["Review acknowledged / waiting sign-off", "Reviewer and HRD", "check", 4, false, "Performance"],
   appraisal_closed:  ["Review signed off by HR", "Employee and reviewer", "shield", 5, true, "Performance"],
+  ot_new:            ["Overtime claim to check", "HRD", "clock", 4, true, "Time off"],
+  ot_lead:           ["Team member claimed overtime (info)", "Direct supervisor", "clock", 4, false, "Time off"],
+  ot_gm:             ["Overtime waiting for approval", "General Manager", "clock", 4, true, "Time off"],
+  ot_result:         ["Overtime approved / rejected", "The employee (and HRD)", "clock", 4, true, "Time off"],
+  ot_finance:        ["Approved overtime for the payroll", "Finance (Payroll access)", "clock", 4, true, "Payroll"],
   career:            ["Promotion / position change", "The employee", "star", 4, true, "People"],
   birthday:          ["Happy birthday email (sent by the server at 08:00 WITA)", "The employee", "star", 4, true, "People"],
   salary_gm:         ["Salary increase waiting for approval (no amounts)", "General Manager", "chart", 5, true, "Performance"],
@@ -433,11 +438,11 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.35.2", SCHEMA = 2;
+const APP_VERSION = "4.36.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
-const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary"];
+const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
-const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank","salary"];
+const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank","salary","overtime"];
 const DB_RULES = [
   {path:"", read:"interact", write:"admin"},
   {path:"requests", read:"interact", write:"interact"},
@@ -925,12 +930,13 @@ function navItems(){
   if(isMgmt()) g.push(["People", [["directory","Employees","users"],["recruitment","Recruitment","brief"],["attendance","Attendance","fp"]].concat(shiftOffices().length ? [["roster","Shift Roster","cal"]] : []).concat(isHR() ? [["bpjs","Iuran BPJS","shield"]] : []).concat([["reviews","Performance","star",openTasks],["reminders","Contracts & Reminders","clock"]])]);
   else if(isLead()) g.push(["My Team", [["directory","My Team","users"],["reviews","Performance Reviews","star",openTasks]]]);
   const time = []; if(isLead()) time.push(["approvals","Approvals","check",n]);
-  time.push(["calendar","Team Calendar","cal"],["apply","Apply Request","plus"],["myrequests","My Requests","file"]);
+  time.push(["calendar","Team Calendar","cal"],["apply","Apply Request","plus"],["myrequests","My Requests","file"],["overtime","Overtime","clock",(isHR() ? otAll().filter(c => c.status === "hr").length : 0) + (isGMe() ? otAll().filter(c => c.status === "gm").length : 0) || undefined]);
   g.push(["Time Off & WFH", time]);
   if(myIv().length) g.push(["Recruitment", [["interviews","Interviews","brief",myIvPending().length]]]);
   if(isPayroll()) g.push(["Finance", [["payroll","Payroll","doc"]].concat(isHR() ? [] : [["bpjs","Iuran BPJS","shield"]], [["bank","Rekening Karyawan","file"]])]);
-  if(!isMgmt() && isLead() && teamAll(S.me).some(usesShift)) g.find(x => x[0] === "My Team")?.[1].push(["roster","Shift Roster","cal"]);
-  g.push(["Me", [["profile","My Profile","user"]].concat(!isMgmt() && usesShift(me()) && !(isLead() && teamAll(S.me).some(usesShift)) ? [["roster","My Schedule","cal"]] : []).concat([["payslips","My Payslips","file"]])]);
+  const rsMine = !isMgmt() && ((isLead() && teamAll(S.me).some(usesShift)) || E().some(x => rosterDivs().includes(divOf(x)) && usesShift(x)));
+  if(rsMine) (g.find(x => x[0] === "My Team") || (g.push(["My Team", []]), g[g.length - 1]))[1].push(["roster","Shift Roster","cal"]);
+  g.push(["Me", [["profile","My Profile","user"]].concat(!isMgmt() && usesShift(me()) && !rsMine ? [["roster","My Schedule","cal"]] : []).concat([["payslips","My Payslips","file"]])]);
   const adm = []; if(isMgmt()) adm.push(["settings","Settings","cog"]); if(realAdmin()) adm.push(["system","System","shield"]); if(adm.length) g.push(["Administration", adm]);
   return g;
 }
@@ -2300,6 +2306,151 @@ function rrPdf(a, P){
       if(R.projects){ para("Projects - plans", v(t + ":plans")); para("Projects - realisations", v(t + ":real")); } }
     para("Evidence links", v(t + ":links")); }
 }
+/* ---------- Overtime claims (4.36) — collection "overtime" (migration 0018) ----------
+   overtime/<id> {no, empId, reason, lines:[{date, hours, ok}], total, okTotal, status "hr" → "gm" → "approved" | "rejected" | "cancelled",
+                  createdAt, hrBy, hrAt, hrNote, gmId, gmBy, gmAt, gmNote}
+   The employee claims hours per date; HRD checks them against the attendance scans and sets the hours it accepts (ok);
+   the General Manager approves; Finance is notified. Pay (HRD, Finance, GM only): ok hours ÷ 7.5 × basic salary ÷ effective days
+   of the month — "working days" (the employee's own working days minus public holidays) or "days in month − 4" (per company,
+   Settings → Companies). Cut-off: 3 days before payday (last Indonesian working day of the month); a date claimed after its
+   month's cut-off is paid the next month; later than that it can't be claimed. */
+const OT_ST = {hr:["Waiting HRD check","p-pending"], gm:["Waiting GM approval","p-pending"], approved:["Approved","p-approved"], rejected:["Rejected","p-rejected"], cancelled:["Cancelled","p-neutral"]};
+const OT_H = 7.5;
+const otAll = () => (S.R.overtime || []).slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+const otOf = id => (S.R.overtime || []).find(x => x.id === id) || null;
+const monthEnd = ym => addDays(iso(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 1)), -1);
+function paydayOf(ym){ for(let d = monthEnd(ym); d >= `${ym}-01`; d = addDays(d, -1)) if(isWorkday(d, {holCal:"ID"})) return d; return monthEnd(ym); }
+const cutoffOf = ym => addDays(paydayOf(ym), -3);
+function otPayMonth(date, on){ const m = date.slice(0, 7), n = addMonths(m + "-01", 1).slice(0, 7); return on <= cutoffOf(m) ? m : on <= cutoffOf(n) ? n : null; }
+function effDays(e, ym){
+  const end = monthEnd(ym), days = Number(end.slice(8, 10));
+  if(coOf(e)?.effDays === "calendar-4") return days - 4;
+  let n = 0; for(let d = `${ym}-01`; d <= end; d = addDays(d, 1)) if(isWorkday(d, e)) n++; return n || 1;
+}
+/* pay for one line (only for people who may see salaries) */
+function otLinePay(e, ln, pm){ const sal = salaryAt(e.id, monthEnd(pm)); if(!sal?.basic) return null; return Math.round(Number(ln.ok ?? ln.hours) / OT_H * sal.basic / effDays(e, pm)); }
+function otPayFor(empId, ym){ const e = emp(empId); if(!e) return 0; let s = 0;
+  for(const c of otAll()) if(c.empId === empId && c.status === "approved") for(const ln of c.lines || []) if(ln.pm === ym && Number(ln.ok) > 0){ const p = otLinePay(e, ln, ym); if(p) s += p; }
+  return s; }
+const otTotal = (lines, f) => Math.round(lines.reduce((s, l) => s + (Number(l[f]) || 0), 0) * 100) / 100;
+const otSeeAll = () => isHR() || isGMe() || isPayroll();
+/* what the attendance says about a day (for HRD's check) */
+function otDayInfo(e, d){
+  const rec = dayRec(e, d); if(!rec) return `<span class="muted">no scan</span>`;
+  if(rec.wfh) return "WFH";
+  const wd = isWorkday(d, e), sat = parse(d).getDay() === 6 ? satSched(e) : null, sc = schedFor(e), en = toMin(sat ? sat.end : sc.end), o = toMin(rec.out);
+  const work = rec.work != null ? Number(rec.work) : (rec.in && rec.out ? toMin(rec.out) - toMin(rec.in) : 0), extra = !wd ? work : o != null ? Math.max(0, o - en) : 0;
+  return `${esc(rec.in || "?")}–${esc(rec.out || "?")}${!wd ? ` <span class="tag">day off</span>` : ""} · <b>${hm(extra)}</b> ${wd ? `after ${esc(sat ? sat.end : sc.end)}` : "worked"}`;
+}
+function vOvertime(){
+  const tabs = [["mine","My claims"]].concat(isHR() ? [["hr","To check", otAll().filter(c => c.status === "hr").length]] : []).concat(isGMe() ? [["gm","To approve", otAll().filter(c => c.status === "gm").length]] : []).concat(otSeeAll() ? [["all","All claims"]] : []).concat(isLead() && !otSeeAll() ? [["team","My team"]] : []);
+  const tab = tabs.some(t => t[0] === S.ui.otTab) ? S.ui.otTab : tabs[1]?.[2] ? tabs[1][0] : "mine";
+  const team = new Set(isLead() ? teamAll(S.me).map(x => x.id) : []);
+  const list = otAll().filter(c => tab === "mine" ? c.empId === S.me : tab === "hr" ? c.status === "hr" : tab === "gm" ? c.status === "gm" : tab === "team" ? team.has(c.empId) : true);
+  const m = today().slice(0, 7), co = cutoffOf(m);
+  return `<div class="page-h"><div><h1>Overtime</h1><p>Claim overtime hours per date. HRD checks them against the attendance, the General Manager approves, and Finance adds them to the payroll.</p></div>
+    <div class="row"><button class="btn pri" type="button" data-act="ot-new">${ic("plus")}New overtime claim</button></div></div>
+  <div class="note">${ic("clock")}<div>Cut-off for ${MONL[Number(m.slice(5)) - 1]}: <b>${fmt(co)}</b> (3 days before payday ${fmt(paydayOf(m))}). Overtime claimed after the cut-off is paid with the next month's salary.</div></div>
+  <section class="card"><div class="card-h"><div class="seg" role="group">${tabs.map(([k, l, n]) => `<button type="button" data-act="ot-tab" data-v="${k}" aria-pressed="${tab === k}">${l}${n ? ` <span class="badge">${n}</span>` : ""}</button>`).join("")}</div></div>
+    ${list.length ? `<div class="tw"><table class="t rt"><thead><tr><th>No.</th>${tab === "mine" ? "" : "<th>Employee</th>"}<th>Dates</th><th class="r">Claimed</th><th class="r">Approved</th><th>Status</th></tr></thead><tbody>${list.map(c => `<tr class="click" data-act="ot-open" data-id="${esc(c.id)}">
+      <td data-l="No.">${esc(c.no)}</td>${tab === "mine" ? "" : `<td data-l="Employee" class="wide">${who(c.empId, divOf(emp(c.empId)))}</td>`}<td data-l="Dates" class="small">${(c.lines || []).map(l => fmt(l.date)).join(", ")}</td>
+      <td data-l="Claimed" class="r num">${c.total} h</td><td data-l="Approved" class="r num">${["gm","approved"].includes(c.status) ? `${c.okTotal} h` : "—"}</td><td data-l="Status"><span class="pill ${OT_ST[c.status]?.[1] || ""}">${OT_ST[c.status]?.[0] || esc(c.status)}</span></td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="empty">${tab === "mine" ? "You haven't claimed any overtime yet." : "Nothing here."}</div>`}</section>`;
+}
+function mOtNew(){
+  const k = "ot-new", n = Math.max(1, Number(dv(k, "_n", 1)) || 1), rows = Array.from({length:n}, (_, i) => [dv(k, "d" + i, ""), dv(k, "h" + i, "")]);
+  const tot = Math.round(rows.reduce((s, [, h]) => s + (Number(h) || 0), 0) * 100) / 100;
+  return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h"><span class="tile c2">${ic("clock")}</span><h2>New overtime claim</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b stack"><label class="f"><span>Reason for the overtime *</span><textarea name="reason" placeholder="e.g. Month-end closing, client event in Ubud">${esc(dv(k, "reason", ""))}</textarea></label>
+    <div class="tw"><table class="t"><thead><tr><th>Date *</th><th>Hours *</th><th></th></tr></thead><tbody>${rows.map(([d, h], i) => `<tr><td><input type="date" name="d${i}" value="${esc(d)}" max="${today()}"></td><td><input type="number" name="h${i}" min="0.5" max="16" step="0.5" value="${esc(h)}" data-rerender="1" style="width:110px"></td><td class="r">${n > 1 ? `<button class="ib plain" type="button" data-act="ot-row-del" data-v="${i}" aria-label="Remove">${ic("x")}</button>` : ""}</td></tr>`).join("")}
+      <tr class="grp"><td><button class="btn sm" type="button" data-act="ot-row-add">${ic("plus")}Add a date</button></td><td><b>${tot} h</b> total</td><td></td></tr></tbody></table></div>
+    <p class="small muted" style="margin:0">HRD checks the hours against your attendance and may adjust them. Hours are in steps of 0.5.</p>
+    ${S.ui.otErr ? `<ul class="errs"><li>${esc(S.ui.otErr)}</li></ul>` : ""}</div>
+  <div class="md-f"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="button" data-act="ot-submit">${ic("check")}Submit claim</button></div></form>`;
+}
+async function otSubmit(){
+  const k = "ot-new", n = Math.max(1, Number(dv(k, "_n", 1)) || 1), me0 = me(), t = today();
+  const lines = Array.from({length:n}, (_, i) => ({date:dv(k, "d" + i, ""), hours:Math.round((Number(dv(k, "h" + i, "")) || 0) * 2) / 2})).filter(l => l.date || l.hours);
+  const reason = String(dv(k, "reason", "") || "").trim();
+  const dup = lines.find((l, i) => lines.findIndex(x => x.date === l.date) !== i), taken = lines.find(l => otAll().some(c => c.empId === S.me && !["rejected","cancelled"].includes(c.status) && (c.lines || []).some(x => x.date === l.date)));
+  const err = !reason ? "Write the reason for the overtime." : !lines.length ? "Add at least one date." : lines.some(l => !/^\d{4}-\d{2}-\d{2}$/.test(l.date)) ? "Every line needs a date." : lines.some(l => !(l.hours > 0 && l.hours <= 16)) ? "Every line needs the hours (0.5 – 16)." : lines.some(l => l.date > t) ? "Overtime can only be claimed after it was worked." : me0?.joinDate && lines.some(l => l.date < me0.joinDate) ? "A date is before your join date." : dup ? `${fmt(dup.date)} is listed twice.` : taken ? `You already claimed ${fmt(taken.date)}.` : lines.find(l => !otPayMonth(l.date, t)) ? `${fmt(lines.find(l => !otPayMonth(l.date, t)).date)} is past the cut-off — it can't be claimed anymore.` : null;
+  if(err){ S.ui.otErr = err; renderModal(); return; }
+  for(const l of lines) l.pm = otPayMonth(l.date, t);
+  const total = otTotal(lines, "hours"), nn = await nextNumber("OT", t.slice(0, 4)), now = new Date().toISOString(), hd = hrdApprover(me0);
+  const c = {id:uid("o"), no:`OT/${t.slice(0, 7).replace("-", "/")}/${nn ? String(nn).padStart(4, "0") : Date.now().toString(36).toUpperCase()}`, empId:S.me, reason:reason.slice(0, 1000), lines:lines.sort((a, b) => a.date.localeCompare(b.date)), total, okTotal:null, status:"hr", createdAt:now, updatedAt:now};
+  const ok = await run(async () => {
+    await store.put("overtime", c);
+    for(const h of (hd ? [hd] : activeE().filter(x => x.role === "hrd"))) await notify(h.id, `Overtime claim to check — ${nm(S.me)}`, `${total} h · ${c.lines.map(l => fmt(l.date)).join(", ")}`, "overtime", c.id, "ot_new",
+      {heading:"An overtime claim needs your check", intro:`${nm(S.me)} claimed ${total} hour(s) of overtime. Please check the hours against the attendance and approve the hours you accept — it then goes to the General Manager.`, rows:[["Employee", nm(S.me)], ["Dates", c.lines.map(l => `${fmt(l.date)} (${l.hours} h)`).join(", ")], ["Reason", c.reason]], tone:"info", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
+    if(me0?.supervisorId) await notify(me0.supervisorId, `${nm(S.me)} claimed overtime`, `${total} h · for your information`, "overtime", c.id, "ot_lead");
+    audit("overtime_claimed", c.no, `${total} h`);
+  }, `${c.no} sent to HRD.`);
+  if(ok){ delete S.drafts[k]; S.ui.otErr = ""; S.modal = null; renderModal(); S.ui.otTab = "mine"; go("overtime"); }
+}
+function mOtView(){
+  const c = otOf(S.modal.id); if(!c) return `<div class="md-b">This claim isn't available.</div>`;
+  const e = emp(c.empId) || {}, k = "otv-" + c.id, hrNow = isHR() && c.status === "hr" && c.empId !== S.me, gmNow = isGMe() && c.status === "gm" && c.empId !== S.me, money = seeSalary() && c.empId !== S.me;
+  const okv = (l, i) => hrNow ? Math.round((Number(dv(k, "ok" + i, l.ok ?? l.hours)) || 0) * 2) / 2 : (l.ok ?? null);
+  const okSum = otTotal(c.lines.map((l, i) => ({ok:okv(l, i)})), "ok"), seeScan = isHR() || isGMe() || (isLead() && teamAll(S.me).some(x => x.id === c.empId));
+  const pay = money ? c.lines.reduce((s, l, i) => { const v = okv(l, i); const p = v != null ? otLinePay(e, {ok:v}, l.pm) : null; return p == null ? s : s + p; }, 0) : 0;
+  return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h">${av(c.empId)}<h2>Overtime claim<br><span class="small muted" style="font-family:var(--f-body);font-weight:500">${esc(c.no)} · ${esc(nm(c.empId))}</span></h2><span class="pill ${OT_ST[c.status]?.[1] || ""}">${OT_ST[c.status]?.[0] || ""}</span><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="md-b stack"><div class="kv"><div><span>Employee</span>${esc(e.position || "")} · ${esc(divOf(e))}</div><div><span>Submitted</span>${fmt(String(c.createdAt).slice(0, 10))}</div><div style="grid-column:1/-1"><span>Reason</span>${esc(c.reason)}</div></div>
+    <div class="tw"><table class="t rt"><thead><tr><th>Date</th><th class="r">Claimed</th>${seeScan ? "<th>Attendance</th>" : ""}<th class="r">Approved</th><th>Paid with</th>${money ? `<th class="r">Amount</th>` : ""}</tr></thead><tbody>${c.lines.map((l, i) => { const v = okv(l, i), p = money && v != null ? otLinePay(e, {ok:v}, l.pm) : null; return `<tr>
+      <td data-l="Date">${fmt(l.date)} <span class="small muted">${DOWL[parse(l.date).getDay()].slice(0, 3)}</span></td><td data-l="Claimed" class="r num">${l.hours} h</td>${seeScan ? `<td data-l="Attendance" class="small">${otDayInfo(e, l.date)}</td>` : ""}
+      <td data-l="Approved" class="r num">${hrNow ? `<input type="number" name="ok${i}" min="0" max="16" step="0.5" value="${esc(dv(k, "ok" + i, l.ok ?? l.hours))}" data-rerender="1" style="width:90px">` : v != null ? `<b>${v} h</b>` : "—"}</td>
+      <td data-l="Paid with" class="small">${MONL[Number(l.pm.slice(5)) - 1]} ${l.pm.slice(0, 4)}</td>${money ? `<td data-l="Amount" class="r num">${p != null ? rp(p) : `<span class="small muted">no salary recorded</span>`}</td>` : ""}</tr>`; }).join("")}
+      <tr class="grp"><td><b>Total</b></td><td class="r num"><b>${c.total} h</b></td>${seeScan ? "<td></td>" : ""}<td class="r num"><b>${okSum != null && (hrNow || c.okTotal != null) ? okSum + " h" : "—"}</b></td><td></td>${money ? `<td class="r num"><b>${pay ? rp(pay) : "—"}</b></td>` : ""}</tr></tbody></table></div>
+    ${money ? `<p class="small muted" style="margin:0"><span class="tag">confidential</span> Amount = approved hours ÷ ${OT_H} × basic salary ÷ effective days of the month (${coOf(e)?.effDays === "calendar-4" ? "days in the month − 4" : "working days of the month"}).</p>` : ""}
+    ${c.hrBy ? `<div class="note">${ic("check")}<div>Checked by ${esc(nm(c.hrBy))} on ${fmt(String(c.hrAt).slice(0, 10))}${c.hrNote ? ` — “${esc(c.hrNote)}”` : ""}</div></div>` : ""}
+    ${c.gmBy ? `<div class="note ${c.status === "rejected" ? "warn" : "ok"}">${ic(c.status === "rejected" ? "x" : "check")}<div>${c.status === "rejected" ? "Rejected" : "Approved"} by ${esc(nm(c.gmBy))} on ${fmt(String(c.gmAt).slice(0, 10))}${c.gmNote ? ` — “${esc(c.gmNote)}”` : ""}</div></div>` : ""}
+    ${c.status === "rejected" && !c.gmBy && c.hrNote ? "" : ""}
+    ${hrNow || gmNow ? `<label class="f"><span>Note ${gmNow ? "(required when rejecting)" : "(required when rejecting; shown to the employee)"}</span><textarea name="note">${esc(dv(k, "note", ""))}</textarea></label>` : ""}
+    ${S.ui.otErr ? `<ul class="errs"><li>${esc(S.ui.otErr)}</li></ul>` : ""}</div>
+  <div class="md-f">${hrNow ? `<button class="btn bad" type="button" data-act="ot-hr" data-v="0" data-id="${esc(c.id)}">Reject</button><button class="btn ok" type="button" data-act="ot-hr" data-v="1" data-id="${esc(c.id)}">${ic("check")}Approve ${okSum} h & send to GM</button>`
+    : gmNow ? `<button class="btn bad" type="button" data-act="ot-gm" data-v="0" data-id="${esc(c.id)}">Reject</button><button class="btn ok" type="button" data-act="ot-gm" data-v="1" data-id="${esc(c.id)}">${ic("check")}Approve</button>`
+    : c.empId === S.me && c.status === "hr" ? `<button class="btn bad" type="button" data-act="ot-cancel" data-id="${esc(c.id)}">Cancel claim</button><button class="btn" type="button" data-act="close">Close</button>` : `<button class="btn" type="button" data-act="close">Close</button>`}</div></form>`;
+}
+async function otHR(id, yes){
+  const c0 = otOf(id); if(!c0 || !isHR() || c0.status !== "hr" || c0.empId === S.me) return;
+  const k = "otv-" + id, note = String(dv(k, "note", "") || "").trim().slice(0, 1000), by = S.realEmpId || S.me, now = new Date().toISOString(), c = clone(c0);
+  if(!yes && !note){ S.ui.otErr = "Write why the claim is rejected."; renderModal(); return; }
+  c.lines = c.lines.map((l, i) => Object.assign({}, l, {ok:Math.max(0, Math.min(16, Math.round((Number(dv(k, "ok" + i, l.ok ?? l.hours)) || 0) * 2) / 2))}));
+  c.okTotal = otTotal(c.lines, "ok");
+  if(yes && !c.okTotal){ S.ui.otErr = "No hours are approved — reject the claim instead."; renderModal(); return; }
+  Object.assign(c, {hrBy:by, hrAt:now, hrNote:note, updatedAt:now});
+  const gm = gmApprover(emp(c.empId));
+  if(yes){ c.status = "gm"; c.gmId = gm?.id || null; } else c.status = "rejected";
+  const ok = await run(async () => {
+    await store.put("overtime", c);
+    if(yes && gm) await notify(gm.id, `Overtime to approve — ${nm(c.empId)}`, `${c.okTotal} h checked by ${nm(by)}`, "overtime", c.id, "ot_gm",
+      {heading:"An overtime claim is waiting for your approval", intro:`HRD (${nm(by)}) checked the overtime of ${nm(c.empId)} and approved ${c.okTotal} hour(s).`, rows:[["Employee", nm(c.empId)], ["Dates", c.lines.map(l => `${fmt(l.date)} (${l.ok} h)`).join(", ")], ["Reason", c.reason]], tone:"info", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
+    if(!yes) await notify(c.empId, "Your overtime claim was rejected", `${c.no} · “${note.slice(0, 100)}”`, "overtime", c.id, "ot_result", {heading:"Your overtime claim was not approved", intro:`HRD rejected ${c.no}.`, quote:note, tone:"bad", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
+    audit(yes ? "overtime_checked" : "overtime_rejected", c.no, `${c.okTotal} h`);
+  }, yes ? (gm ? `Sent to ${gm.name} for approval.` : "Checked — but no General Manager is set (Settings → Approval Flows).") : "Claim rejected.");
+  if(ok){ delete S.drafts[k]; S.ui.otErr = ""; S.modal = null; renderModal(); render(); }
+}
+async function otGM(id, yes){
+  const c0 = otOf(id); if(!c0 || !isGMe() || c0.status !== "gm" || c0.empId === S.me) return;
+  const k = "otv-" + id, note = String(dv(k, "note", "") || "").trim().slice(0, 1000), by = S.realEmpId || S.me, now = new Date().toISOString();
+  if(!yes && !note){ S.ui.otErr = "Write why the claim is rejected."; renderModal(); return; }
+  const c = Object.assign(clone(c0), {status:yes ? "approved" : "rejected", gmBy:by, gmAt:now, gmNote:note, updatedAt:now});
+  const ok = await run(async () => {
+    await store.put("overtime", c);
+    await notify(c.empId, yes ? "Your overtime is approved" : "Your overtime claim was rejected", yes ? `${c.okTotal} h · paid with the ${[...new Set(c.lines.filter(l => l.ok > 0).map(l => MONL[Number(l.pm.slice(5)) - 1]))].join(" / ")} salary` : `“${note.slice(0, 100)}”`, "overtime", c.id, "ot_result",
+      yes ? {heading:"Your overtime is approved", intro:`The General Manager approved ${c.okTotal} hour(s) of overtime (${c.no}). It is paid with your salary.`, rows:c.lines.map(l => [fmt(l.date), `${l.ok} of ${l.hours} h`]), tone:"ok", cta:{label:"Open the claim", go:"overtime", ref:c.id}}
+        : {heading:"Your overtime claim was not approved", intro:`The General Manager rejected ${c.no}.`, quote:note, tone:"bad", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
+    if(yes) for(const f of financeTeam()) if(f.id !== by) await notify(f.id, "Overtime approved — add it to the payroll", `${nm(c.empId)} · ${c.okTotal} h`, "overtime", c.id, "ot_finance",
+      {heading:"Approved overtime for the payroll", intro:`The General Manager approved ${c.okTotal} hour(s) of overtime for ${nm(c.empId)}. The amount is filled in the Overtime column of the salary template.`, rows:[["Employee", nm(c.empId)], ["Hours", c.lines.filter(l => l.ok > 0).map(l => `${fmt(l.date)}: ${l.ok} h`).join(", ")], ["Payroll month", [...new Set(c.lines.filter(l => l.ok > 0).map(l => `${MONL[Number(l.pm.slice(5)) - 1]} ${l.pm.slice(0, 4)}`))].join(", ")]], tone:"ok", cta:{label:"Open Overtime", go:"overtime", ref:c.id}});
+    if(c.hrBy && c.hrBy !== by) await notify(c.hrBy, `Overtime ${yes ? "approved" : "rejected"} by the GM — ${nm(c.empId)}`, c.no, "overtime", c.id, "ot_result");
+    audit(yes ? "overtime_approved" : "overtime_rejected", c.no, `${c.okTotal} h`);
+  }, yes ? "Approved — Finance was notified." : "Claim rejected.");
+  if(ok){ delete S.drafts[k]; S.ui.otErr = ""; S.modal = null; renderModal(); render(); }
+}
+async function otCancel(id){
+  const c0 = otOf(id); if(!c0 || c0.empId !== S.me || c0.status !== "hr") return;
+  const ok = await run(() => store.put("overtime", Object.assign(clone(c0), {status:"cancelled", updatedAt:new Date().toISOString()})), "Claim cancelled.");
+  if(ok){ S.modal = null; renderModal(); render(); }
+}
 function mAppr(){
   const a = apOf(S.modal.id); if(!a) return `<div class="md-b">This review isn't available.</div>`;
   const e = emp(a.empId) || {}, k = "ap-" + a.id, can = apCanEdit(a), key = apKey(a), dec = (apV2(a) ? AP_DEC2[a.stage] : AP_DECISIONS[key]) || [];
@@ -2875,13 +3026,17 @@ function leaveMonth(e, ym){
 const offSched = off => (off && (cfg().officeHours || {})[off]) || {};
 const coSched = co => (co && co.schedule) || {};   // legacy (pre-4.23), kept only to read old data
 const usesShift = e => !!e && typeof e === "object" && (e.workMode ? e.workMode === "shift" : offSched(e.office).mode === "shift");
-const schedFor = e => { const os = e?.workMode === "shift" ? {} : offSched(e?.office); return os.mode === "office" && os.start ? Object.assign(sched(), {start:os.start, end:os.end || sched().end, grace:os.grace ?? sched().grace, breakMin:os.breakMin ?? sched().breakMin, workdays:os.workdays || sched().workdays}) : sched(); };
+const schedBase = e => { const os = e?.workMode === "shift" ? {} : offSched(e?.office); return os.mode === "office" && os.start ? Object.assign(sched(), {start:os.start, end:os.end || sched().end, grace:os.grace ?? sched().grace, breakMin:os.breakMin ?? sched().breakMin, workdays:os.workdays || sched().workdays}) : sched(); };
+/* 4.36: an employee can have their own working days (e.g. IT Support Mon–Sat) and shorter Saturday hours without a break */
+const schedFor = e => { const b = schedBase(e); return Array.isArray(e?.workDays) && e.workDays.length ? Object.assign(b, {workdays:e.workDays.map(Number)}) : b; };
+const satSched = e => e?.satHours?.start && e?.satHours?.end && (schedFor(e).workdays || []).includes(6) ? e.satHours : null;
 const SHIFTS = off => (cfg().shifts || []).filter(x => x && x.id && !x.archived && (!off || x.office === off));
 const shiftById = id => (cfg().shifts || []).find(x => x.id === id) || null;
 /* one roster document per employee per month: roster/<empId>_<YYYY-MM> → days[DD] = shift id | "off" (HR, or the person's
    supervisors and managers up the line, may write it — 0012_roster_leads.sql) */
 const rosterDoc = (eid, ym) => (S.R.roster || []).find(r => r.id === `${eid}_${ym}`);
-const canRoster = e => !!e && (isHR() || (isLead() && e.id !== S.me && teamAll(S.me).some(x => x.id === e.id)));
+const rosterDivs = () => me()?.rosterFor || [];
+const canRoster = e => !!e && (isHR() || (isLead() && e.id !== S.me && teamAll(S.me).some(x => x.id === e.id)) || (e.id !== S.me && rosterDivs().includes(divOf(e))));
 /* undefined = not a shift worker · null = no roster for that day yet · "off" · the shift */
 function rosterOf(e, s){ if(!usesShift(e)) return undefined; const v = rosterDoc(e.id, s.slice(0,7))?.days?.[s.slice(8,10)]; return v === "off" ? "off" : v ? shiftById(v) : null; }
 const shiftSpan = sh => { const a = toMin(sh.start), b = toMin(sh.end); return [a, b <= a ? b + 1440 : b]; };
@@ -2906,9 +3061,9 @@ function officeCoverage(office, ym){
 const otMinDefault = () => { const v = ((S.R.payruns || []).find(x => x.id === "settings") || {}).otMin; return v === "" || v == null ? 30 : Number(v) || 0; };
 function computeAtt(e, ym, otMinDay){
   if(usesShift(e)) return computeShiftAtt(e, ym, otMinDay);
-  const sc = schedFor(e), st = toMin(sc.start), en = toMin(sc.end), grace = Number(sc.grace)||0, doc = attDoc(e.id, ym), otFloor = otMinDay != null ? Number(otMinDay) || 0 : otMinDefault();
+  const sc = schedFor(e), st0 = toMin(sc.start), en0 = toMin(sc.end), grace = Number(sc.grace)||0, doc = attDoc(e.id, ym), otFloor = otMinDay != null ? Number(otMinDay) || 0 : otMinDefault();
   const r = {hasData:!!doc, expected:0, present:0, late:0, lateMin:0, early:0, missingOut:0, absent:0, leave:0, wfh:0, extra:0, mins:0, brk:0, workDays:0, inSum:0, inN:0, ot:0, otDays:0, untaken:0, untakenDays:0, days:[]};
-  r.lv = leaveMonth(e, ym); const brkStd = Number(sc.breakMin ?? 60) || 0;
+  r.lv = leaveMonth(e, ym); const brkStd0 = Number(sc.breakMin ?? 60) || 0;
   const oc = officeCoverage(e.office, ym); if(!oc) return r;
   const from = oc.from, to = [oc.to, e.exitDate ? addDays(e.exitDate, 0) : "9999"].sort()[0];
   for(let s = from; s <= to; s = addDays(s, 1)){
@@ -2916,6 +3071,7 @@ function computeAtt(e, ym, otMinDay){
     const rec = doc?.days?.[s], wd = isWorkday(s, e);
     const lv = S.D.requests.find(q => q.empId === e.id && q.status === "approved" && q.start <= s && q.end >= s);
     let status = "";
+    const sat = parse(s).getDay() === 6 ? satSched(e) : null, st = sat ? toMin(sat.start) : st0, en = sat ? toMin(sat.end) : en0, brkStd = sat ? Number(sat.breakMin) || 0 : brkStd0;
     const work = rec ? (rec.work != null ? Number(rec.work) : (rec.in && rec.out && toMin(rec.out) > toMin(rec.in) ? toMin(rec.out) - toMin(rec.in) : 0)) : 0;
     if(rec && rec.wfh){
       status = "wfh"; if(wd) r.wfh++; else r.extra++;
@@ -4060,7 +4216,8 @@ async function payTemplate(){
     const rows = list.map(e => { const v = bpjsAmounts(e.id), bd = bankOf(e.id);
       return [e.empNo, e.name, "", divOf(e), privOf(e.id).contract?.type || ""]   /* Status = contract type only; empty when no contract is recorded */
         .concat(bk.map((x, j) => { const nmI = items[j][1], sal = items[j][0] === "i" && seeSalary() ? salaryAt(e.id, `${ym}-${String(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate()).padStart(2, "0")}`) : null;
-          if(sal && /^basic/i.test(nmI)) return sal.basic || ""; if(sal && /transport/i.test(nmI)) return sal.transport || "";   /* from the contract / salary reviews (confidential) */
+          if(sal && /^basic/i.test(nmI)) return sal.basic || ""; if(sal && /transport/i.test(nmI)) return sal.transport || "";
+          if(items[j][0] === "i" && /overtime|lembur/i.test(nmI) && seeSalary()){ const p = otPayFor(e.id, ym); if(p) return p; }   /* approved overtime claims (4.36) */   /* from the contract / salary reviews (confidential) */
           return x && v && x[1] !== "all" ? (v[x[0] + x[1]] || "") : ""; }), [bd?.bank || "", bd?.account || "", bd?.account ? (bd.holder || e.name) : ""], [coOf(e)?.name || ""]); });
     const ws = X.utils.aoa_to_sheet([["Salary month", ym, periodLabel(ym)], groups].concat([head], rows));
     const colOf = (prog, part) => bk.findIndex(x => x && x[0] === prog && x[1] === part);
@@ -4811,6 +4968,11 @@ function mEmp(){
       <div class="row" style="gap:16px;flex-wrap:wrap;margin-top:8px">${[["promotion","Promotion","congratulations email"],["change","Position change / transfer","information email"],["correction","Correction","typo fix — no email"]].map(([v, l, h]) => `<label class="chk"><input type="radio" name="careerKind" value="${v}" ${dv(k,"careerKind","") === v ? "checked" : ""}><span><b>${l}</b><br><span class="small muted">${h}</span></span></label>`).join("")}
         <label class="f" style="max-width:180px"><span>Effective from</span><input type="date" name="careerFrom" value="${esc(dv(k,"careerFrom",today()))}"></label></div>
       <small class="muted">Recorded in the employee's history. The email goes only to ${esc(first(e0.id))} and never mentions salary.</small></div>` : ""}${orgSelect(k,"office","Office","offices",base.office)}
+    ${dv(k,"workMode",base.workMode||"") !== "shift" && offSched(dv(k,"office",base.office||"")).mode !== "shift" ? (() => { const def = schedBase({office:dv(k,"office",base.office||"")}).workdays || [1,2,3,4,5], cur = (dv(k,"workDays", (base.workDays || def).join(",")) || "").split(",").filter(Boolean).map(Number);
+      return `<div class="f full"><span>Working days</span><div class="row" style="gap:10px;flex-wrap:wrap">${[[1,"Mon"],[2,"Tue"],[3,"Wed"],[4,"Thu"],[5,"Fri"],[6,"Sat"],[0,"Sun"]].map(([n, l]) => `<label class="chk"><input type="checkbox" data-wd="${k}" value="${n}" ${cur.includes(n) ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>
+        <small>Default follows the office (${def.map(n => DOWL[n].slice(0, 3)).join(", ")}). Used for attendance, leave days and overtime.</small>
+        ${cur.includes(6) ? `<div class="row" style="gap:10px;flex-wrap:wrap;margin-top:6px"><span class="small muted" style="align-self:center">Saturday hours (leave empty = normal hours)</span><input type="time" name="satStart" value="${esc(dv(k,"satStart",base.satHours?.start||""))}" style="width:auto"><span style="align-self:center">–</span><input type="time" name="satEnd" value="${esc(dv(k,"satEnd",base.satHours?.end||""))}" style="width:auto"><label class="chk"><input type="checkbox" name="satNoBreak" ${dv(k,"satNoBreak", base.satHours ? !Number(base.satHours.breakMin) : true) ? "checked" : ""}><span>No break</span></label></div>` : ""}</div>`; })() : ""}
+    ${isHR() && e0 ? `<label class="f"><span>Manages the shift roster of</span><select name="rosterFor" multiple size="3">${(cfg().divisions || []).map(d => `<option ${(dv(k,"rosterFor",(base.rosterFor||[]).join("|"))||"").split("|").includes(d) ? "selected" : ""}>${esc(d)}</option>`).join("")}</select><small>Besides HR and the supervisors: this person may plan the shifts of everyone in these divisions (Ctrl/Cmd-click for several).</small></label>` : ""}
     <label class="f"><span>Working hours</span><select name="workMode"><option value="" ${!dv(k,"workMode",base.workMode||"")?"selected":""}>Follow the office${dv(k,"office",base.office||"") ? ` (${offSched(dv(k,"office",base.office||"")).mode === "shift" ? "shifts" : `office hours ${schedFor({office:dv(k,"office",base.office||"")}).start}–${schedFor({office:dv(k,"office",base.office||"")}).end}`})` : ""}</option><option value="office" ${dv(k,"workMode",base.workMode||"")==="office"?"selected":""}>Office hours</option><option value="shift" ${dv(k,"workMode",base.workMode||"")==="shift"?"selected":""}>Shifts (roster)</option></select></label>
     <label class="f"><span>Public holidays</span><select name="holCal">${Object.entries(HCAL).map(([c, l]) => `<option value="${c}" ${(dv(k,"holCal",base.holCal||"ID")) === c ? "selected" : ""}>${l} (${c})</option>`).join("")}</select><small>Which country's public holidays count as days off for this person.</small></label>
     <label class="f"><span>Direct supervisor</span><select name="supervisorId"><option value="">None</option>${E().filter(x => x.id !== e0?.id).map(x => `<option value="${x.id}" ${dv(k,"supervisorId",base.supervisorId||"")===x.id?"selected":""}>${esc(x.name)} — ${esc(x.position)}</option>`).join("")}</select></label>
@@ -4845,6 +5007,7 @@ function companiesSection(ro){
             <label class="f"><span>ID code</span><input type="text" data-cfg="companies.${i}.code" value="${esc(co.code)}" maxlength="5" ${ro || activeE().concat(E()).some(e => e.companyId === co.id && String(e.empNo||"").toUpperCase().startsWith(co.code + "-")) ? "disabled" : ""}><small>Locked once employees use it.</small></label>
             <label class="f"><span>NPWP</span><input type="text" data-cfg="companies.${i}.npwp" value="${esc(co.npwp||"")}" ${ro?"disabled":""}></label>
             <label class="f full"><span>Address</span><input type="text" data-cfg="companies.${i}.address" value="${esc(co.address||"")}" ${ro?"disabled":""}></label>
+            <label class="f"><span>Effective days (overtime pay)</span><select data-cfg="companies.${i}.effDays" ${ro?"disabled":""}><option value="" ${co.effDays !== "calendar-4" ? "selected" : ""}>Working days of the month (minus public holidays)</option><option value="calendar-4" ${co.effDays === "calendar-4" ? "selected" : ""}>Days in the month − 4</option></select><small>Overtime pay = approved hours ÷ 7.5 × basic salary ÷ effective days.</small></label>
             <label class="chk full"><input type="checkbox" data-cfg="companies.${i}.spk" ${co.spk?"checked":""} ${ro?"disabled":""}><span>Uses SPK contracts <span class="small muted">(contract type SPK, default 6 months, no leave quota — Unpaid Leave only)</span></span></label></div></div></div>`; }).join("")}</div>
     <div class="card-h" style="border-top:1px solid var(--line)"><h2>Employee IDs per PT</h2></div>
     <div class="card-b stack"><p class="muted" style="margin:0">Gives every employee whose ID doesn't match their PT a new one (${cos.map(c => `${esc(c.code)}-0001`).join(", ")} …), numbered by join date. The old ID is kept as “earlier ID”, so searches, Excel imports and account connecting still find the person. Each employee gets a notification with the new ID — <b>they type the new ID for PIN attendance on the tablet</b>.</p>
@@ -4881,7 +5044,7 @@ async function renumGo(){
 /* ---------- Shift Roster page: HR plans, everyone sees their own (leads: their team) ---------- */
 const shiftOffices = () => (cfg().offices || []).filter(o => offSched(o).mode === "shift" || E().some(e => e.office === o && e.workMode === "shift"));
 function rsState(){
-  const m = me(), team = isHR() ? null : new Set([m?.id].concat(isLead() ? teamAll(m.id).map(x => x.id) : []));
+  const m = me(), team = isHR() ? null : new Set([m?.id].concat(isLead() ? teamAll(m.id).map(x => x.id) : []).concat(E().filter(x => rosterDivs().includes(divOf(x))).map(x => x.id)));
   const offs = shiftOffices().filter(o => isHR() || E().some(e => e.office === o && team.has(e.id) && usesShift(e)));
   const off = offs.includes(S.ui.rsOff) ? S.ui.rsOff : (offs.includes(m?.office) ? m.office : offs[0]), ym = S.ui.rsYm || today().slice(0, 7);
   const last = addDays(iso(new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 1)), -1), dds = []; for(let d = `${ym}-01`; d <= last; d = addDays(d, 1)) dds.push(d);
@@ -5061,6 +5224,11 @@ async function saveEmp(){
   const e = e0 ? clone(e0) : {id:uid("e"), contracts:[], notes:[]};
   for(const n of ["workMode","companyId","name","empNo","email","phone","gender","position","supervisorId","role","joinDate","birthDate","status","exitDate","exitReason","office","division","jobLevel","attName","nickname","holCal"]) e[n] = (dv(k,n,base[n]||"")||"").toString().trim();
   if(!HCAL[e.holCal]) e.holCal = "ID";
+  { const wd = String(dv(k,"workDays", (base.workDays || []).join(",")) || "").split(",").filter(x => x !== "").map(Number).filter(n => n >= 0 && n <= 6), def = schedBase(e).workdays || [1,2,3,4,5];
+    e.workDays = wd.length && [...wd].sort().join() !== [...def].sort().join() ? [...new Set(wd)].sort() : null;
+    const ss = dv(k,"satStart",base.satHours?.start||""), se = dv(k,"satEnd",base.satHours?.end||"");
+    e.satHours = (e.workDays || def).includes(6) && /^\d\d:\d\d$/.test(ss) && /^\d\d:\d\d$/.test(se) && se > ss ? {start:ss, end:se, breakMin:dv(k,"satNoBreak", base.satHours ? !Number(base.satHours.breakMin) : true) ? 0 : Number(schedBase(e).breakMin ?? 60)} : null;
+    if(isHR() && e0) e.rosterFor = String(dv(k,"rosterFor",(base.rosterFor||[]).join("|")) || "").split("|").filter(Boolean); }
   if(isHR()) e.payroll = !!dv(k,"payroll",!!base.payroll);
   e.role = roleFor(e.jobLevel, isAdmin() ? !!dv(k,"hrAdmin",base.role==="hrd") : base.role === "hrd");
   if(!e.jobLevel){ S.ui.empErr = "Choose a job level."; render(); return; }
@@ -5425,7 +5593,7 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, bpjs:mBpjs, bank:mBank, aptpl:mApTpl, apreq:mApReq, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, bpjs:mBpjs, bank:mBank, aptpl:mApTpl, apreq:mApReq, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, otnew:mOtNew, otview:mOtView, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
@@ -5942,7 +6110,7 @@ function render(){
   else {
     if(S.mode !== "db" && !emp(S.me)) pickMe();
     if(S.view === "system" && !realAdmin()) S.view = "dashboard";
-    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, roster:vRoster, payroll:vPayroll, bpjs:vBpjs, bank:vBank, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
+    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, overtime:vOvertime, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, roster:vRoster, payroll:vPayroll, bpjs:vBpjs, bank:vBank, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
     if(["recruitment","reminders","settings","attendance"].includes(S.view) && !isMgmt()) S.view = "dashboard";
     if((S.view === "bpjs" && !seeBpjs()) || (S.view === "bank" && !isPayroll())) S.view = "dashboard";
     if(S.view === "directory" && !isLead()) S.view = "dashboard";
@@ -6178,6 +6346,16 @@ document.addEventListener("click", async ev => {
       try { const r = await window.HRM.gcal("backfill"); const n = Object.values(r.synced || {}).reduce((a, b) => a + b, 0); toast(`${n} approved request(s) are on Google Calendar${r.failed ? `, ${r.failed} failed` : ""}.`); audit("gcal_backfill", `${n} synced`, r.failed ? `${r.failed} failed` : ""); }
       catch(e){ toast("Couldn't sync: " + (e?.message || "error")); } S.ui.gcalBusy = false; render(); return;
     case "ap-open": S.ui.apErr = ""; S.modal = {kind:"appr", id}; renderModal(); return;
+    case "ot-new": S.ui.otErr = ""; S.modal = {kind:"otnew"}; renderModal(); return;
+    case "ot-open": S.ui.otErr = ""; S.modal = {kind:"otview", id}; renderModal(); return;
+    case "ot-tab": S.ui.otTab = v; render(); return;
+    case "ot-row-add": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}; d._n = Math.min(31, (Number(d._n) || 1) + 1); renderModal(); return; }
+    case "ot-row-del": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}, n = Number(d._n) || 1, i = Number(v);
+      for(let j = i; j < n - 1; j++){ d["d" + j] = d["d" + (j + 1)] || ""; d["h" + j] = d["h" + (j + 1)] || ""; } delete d["d" + (n - 1)]; delete d["h" + (n - 1)]; d._n = Math.max(1, n - 1); renderModal(); return; }
+    case "ot-submit": await otSubmit(); return;
+    case "ot-hr": await otHR(id, v === "1"); return;
+    case "ot-gm": await otGM(id, v === "1"); return;
+    case "ot-cancel": await otCancel(id); return;
     case "ap-save": await apSave(id, false); return;
     case "ap-share": await apSave(id, true); return;
     case "sal-hr": await apSalHR(id); return;
@@ -6223,6 +6401,7 @@ function syncDraft(t){
   const f = t.closest("form[data-draft]"); if(!f || !t.name) return false;
   const d = S.drafts[f.dataset.draft] = S.drafts[f.dataset.draft] || {};
   if(t.dataset.multi) d[t.name] = [...f.querySelectorAll(`input[name="${CSS.escape(t.name)}"]:checked`)].map(x => x.value);
+  else if(t.multiple) d[t.name] = [...t.selectedOptions].map(o => o.value).join("|");
   else d[t.name] = t.type === "checkbox" ? t.checked : t.value;
   return f;
 }
@@ -6310,6 +6489,7 @@ document.addEventListener("change", async ev => {
   if(t.classList.contains("flow-add") && t.value){ const g = t.dataset.g || "staff", key = FLOW_GROUPS.find(x => x[0] === g)[2]; await setCfg(key + "." + t.dataset.k, (flowsOf(g)[t.dataset.k] || []).concat([t.value])); return; }
   if(t.dataset.machf){ const [id, f] = t.dataset.machf.split("|"); if(!["fmt","office"].includes(f)) return; return setCfg("machines", MACHINES().map(m => m.id === id ? Object.assign({}, m, {[f]:t.value}) : m)); }
   if(t.dataset.holmode !== undefined){ const hs = clone(cfg().holidays || []), h = hs[Number(t.dataset.holmode)]; if(h && CB_MODES[t.value]){ h.mode = t.value; await setCfg("holidays", hs); } return; }
+  if(t.dataset.wd){ const k = t.dataset.wd, box = t.closest(".f"); S.drafts[k] = S.drafts[k] || {}; S.drafts[k].workDays = [...box.querySelectorAll("[data-wd]")].filter(x => x.checked).map(x => x.value).join(","); renderModal(); return; }
   if(t.dataset.uses && isHR()){ const [eid, lt] = t.dataset.uses.split(":"), e = clone(emp(eid)); if(!e) return; const n = Math.max(0, Math.min(20, Math.round(Number(t.value) || 0)));
     e.leaveUsesPrior = Object.assign({}, e.leaveUsesPrior || {}, {[lt]:n}); await run(() => store.put("employees", e), `${LT()[lt]?.name}: ${n} time(s) before the HRM saved.`); return; }
   if(t.dataset.cfg){ const val = t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" && t.placeholder ? "" : Number(t.value||0)) : t.value; await setCfg(t.dataset.cfg, val); if(/^hrd(Approver|Backup)$/.test(t.dataset.cfg) && canCfg(t.dataset.cfg)) await reassignHrdSteps(); return; }

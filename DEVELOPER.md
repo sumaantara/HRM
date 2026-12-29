@@ -185,3 +185,9 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 - Period `rrMonths`: salary = 11 months before the due date (not before the contract start); renewal = contract start → review; monitoring = parent closed → due.
 - Renewal: `rrv.intent` continue / leave. Leave → no report, decision "Do not renew — employee doesn't want to continue", HRD approver notified on share; HR sign-off with "Do not renew…" adds an offboarding reminder 30 days before the contract end.
 - PDF: `rrPdf` inside `apPdf`.
+
+### v4.36.0 — overtime claims, own working days, chosen roster planners (migration 0018)
+- **Working days per employee:** `employee.workDays` (weekday numbers, null = office default) and `employee.satHours {start, end, breakMin}` (e.g. IT Support Mon–Sat, Saturday 4 h without break). `schedFor` applies them; `computeAtt` uses the Saturday hours for late / early / excess / untaken break. Leave counting, attendance and overtime effective days follow `isWorkday`.
+- **Roster planners:** `employee.rosterFor` (division names, set by HR on the employee form). They may plan the roster of everyone in those divisions (`canRoster`, RLS `hrm_roster_editor`). Rotating Saturday duty (Education ONE, English Cafe) = shift mode + roster.
+- **Overtime:** collection `overtime` (RLS 0018: employee + supervisors up the line + HRD + payroll + GM read; employee inserts status "hr" / cancels; HRD & GM update). Flow hr → gm → approved. HRD sets accepted hours per line (`ok`). Each line has its payroll month `pm` (`otPayMonth`: the date's month if submitted by its cut-off = payday − 3 days, payday = last Indonesian working day; else next month; later = refused).
+- Pay (seeSalary only): `ok ÷ 7.5 × basic ÷ effDays(e, pm)`; `effDays` = days in month − 4 when `companies[].effDays = "calendar-4"` (PT BR), else the employee's working days. The salary template fills the "Overtime" income column with `otPayFor(empId, ym)`.
