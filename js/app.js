@@ -425,7 +425,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.32.0", SCHEMA = 2;
+const APP_VERSION = "4.32.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -4610,7 +4610,7 @@ function mEmp(){
   if(isNew) base.empNo = nextEmpNo(dv(k,"companyId",""));
   const coV = dv(k,"companyId",base.companyId||"");
   const f = (n, l, type="text", cls="") => `<label class="f ${cls}"><span>${l}</span><input type="${type}" name="${n}" value="${esc(dv(k,n,base[n]||""))}"></label>`;
-  const ctype = dv(k,"ctype","PKWT"), cstart = dv(k,"cstart", dv(k,"joinDate",base.joinDate)), cprob = ["PKWT","PKWTT"].includes(ctype) ? Number(dv(k,"cprob",3)) || 0 : 0;
+  const ctype = dv(k,"ctype","PKWT"), cstart = dv(k,"cstart", dv(k,"joinDate",base.joinDate)), cprob = ctype === "PKWT" ? Number(dv(k,"cprob",3)) || 0 : 0;
   return `<form data-draft="${k}" data-submit="emp" novalidate><div class="md-h"><span class="tile c1">${ic("user")}</span><h2>${fromCand ? `Hire ${esc(fromCand.name)}` : isNew ? "Add employee" : `Edit ${esc(e0.name)}`}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b"><div class="fields">${f("name","Full name","text","full")}${f("nickname","Nickname")}
     <label class="f"><span>Company (PT)</span><select name="companyId" data-rerender="1"><option value="">Select company</option>${COS().map(c => `<option value="${c.id}" ${coV===c.id?"selected":""}>${esc(c.name)}</option>`).join("")}</select>${!isNew && e0.companyId && coV !== e0.companyId ? `<small>Moving to another PT keeps the Employee ID — give a new one in Settings → Company → Assign new Employee IDs.</small>` : ""}</label>
@@ -4891,7 +4891,7 @@ async function saveEmp(){
       if(shifted) e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`Join date corrected ${fmt(e0.joinDate)} → ${fmt(e.joinDate)}; ${e0.contract.type} contract moved: ${shifted}.`}]); } }
   if(!e0){
     const ctype = dv(k,"ctype","PKWT"), cstart = dv(k,"cstart", e.joinDate), cend = ctype === "PKWTT" ? null : dv(k,"cend", addDays(cstart, ctDays(ctype)));
-    const cprob = ["PKWT","PKWTT"].includes(ctype) ? Number(dv(k,"cprob",3)) || 0 : 0;
+    const cprob = ctype === "PKWT" ? Number(dv(k,"cprob",3)) || 0 : 0;
     const c = {type:ctype, no:(dv(k,"cno","")||"").trim(), start:cstart, end:cend}; if(cprob){ c.prob = cprob; c.probEnd = probEndOf(cstart, cprob); c.quotaPending = true; e.status = "Probation"; } else if(e.status === "Probation") e.status = "Active";   // the status follows the contract
     e.contract = c; e.contracts = [c];
     e.quotaLog = ctype === "Internship" || cprob ? [] : grantEntries(readGrants(e, k, ctype), `${ctype} contract — initial quota`, cstart);
@@ -4945,7 +4945,7 @@ async function saveContractEdit(){
 }
 function mContract(){
   const e = emp(S.modal.id), k = "ct-"+e.id, type = dv(k,"type","PKWT"), start = dv(k,"start", e.contract?.end ? addDays(e.contract.end,1) : today());
-  const prob = ["PKWT","PKWTT"].includes(type) ? Number(dv(k,"prob", (e.contracts || []).length ? 0 : 3)) || 0 : 0;
+  const prob = type === "PKWT" ? Number(dv(k,"prob", (e.contracts || []).length ? 0 : 3)) || 0 : 0;
   return `<form data-draft="${k}" data-submit="contract" novalidate><div class="md-h"><span class="tile c2">${ic("doc")}</span><h2>New contract · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b"><div class="fields"><label class="f"><span>Contract type</span><select name="type" data-rerender="1">${CT_TYPES.map(t => `<option ${type===t?"selected":""}>${t}</option>`).join("")}</select></label>
     ${probField(k, type, "prob", (e.contracts || []).length ? 0 : 3)}
@@ -4960,12 +4960,12 @@ function mContract(){
       return carry.length || exp.length ? `<div class="note">${ic("info")}<div>${carry.length ? `<b>Carried over:</b> ${carry.map(([n, v]) => `${esc(n)} ${v} day${v === 1 ? "" : "s"} left stay${v === 1 ? "s" : ""} and the new quota is added on top.`).join(" ")}` : ""}${exp.length ? `${carry.length ? "<br>" : ""}<b>Expire with this renewal:</b> ${exp.map(([x, v]) => `${esc(LT()[x].name)} ${v} day${v === 1 ? "" : "s"}`).join(", ")} (not carried over).` : ""}</div></div>` : ""; })() : ""}</div>
   <div class="md-f"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save contract</button></div></form>`;
 }
-/* probation inside a PKWT / PKWTT (contract form + new employee form). name = draft field for the months */
+/* probation inside a PKWT (contract form + new employee form; PKWTT has none — it usually follows a PKWT). name = draft field for the months */
 function probField(k, type, name, def){
-  if(!["PKWT","PKWTT"].includes(type)) return "";
-  const m = Number(dv(k, name, def)) || 0, opts = type === "PKWTT" ? [0,1,2,3] : [0,1,2,3,4,5,6];
+  if(!type === "PKWT") return "";
+  const m = Number(dv(k, name, def)) || 0, opts = [0,1,2,3,4,5,6];
   return `<label class="f"><span>Probation period</span><select name="${name}" data-rerender="1">${opts.map(n => `<option value="${n}" ${m === n ? "selected" : ""}>${n ? `${n} month${n > 1 ? "s" : ""}` : `No probation`}</option>`).join("")}</select>
-    <small>${m ? `${type === "PKWT" ? "The contract still counts from its start date. " : ""}Unpaid Leave only until HR confirms the probation; then the leave quota is added.` : type === "PKWTT" ? "PKWTT probation is at most 3 months." : "Starts directly as Active."}</small></label>`;
+    <small>${m ? "The contract still counts from its start date. Unpaid Leave only until HR confirms the probation; then the leave quota is added." : "Starts directly as Active."}</small></label>`;
 }
 const noQuotaNote = (type, prob) => type === "Internship" ? `<div class="note">${ic("info")}<div>Interns get no leave quota — Unpaid Leave only.</div></div>`
   : prob ? `<div class="note">${ic("info")}<div>No leave quota during the probation (Unpaid Leave only). The quota for this ${esc(type)} contract is added automatically when HR confirms the probation.</div></div>` : "";
@@ -4979,7 +4979,7 @@ const readGrants = (e, k, ctype) => dv(k,"grant",true) ? Object.fromEntries(Obje
 async function saveContract(){
   if(staleRev(S.modal.id)) return;
   const e = clone(emp(S.modal.id)), k = "ct-"+e.id, type = dv(k,"type","PKWT"), start = dv(k,"start", e.contract?.end ? addDays(e.contract.end,1) : today());
-  const prob = ["PKWT","PKWTT"].includes(type) ? Number(dv(k,"prob", (e.contracts || []).length ? 0 : 3)) || 0 : 0;
+  const prob = type === "PKWT" ? Number(dv(k,"prob", (e.contracts || []).length ? 0 : 3)) || 0 : 0;
   const c = {type, no:(dv(k,"no","")||"").trim(), start, end: type === "PKWTT" ? null : dv(k,"end", addDays(start, ctDays(type)))};
   if(prob){ c.prob = prob; c.probEnd = probEndOf(start, prob); c.quotaPending = true; }
   if(c.end && c.end < c.start){ toast("End date must be after the start date."); return; }
