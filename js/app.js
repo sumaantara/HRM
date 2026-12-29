@@ -438,7 +438,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.38.4", SCHEMA = 2;
+const APP_VERSION = "4.38.5", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1967,7 +1967,7 @@ const apKey = a => a.kind === "probation" ? a.stage : a.kind;
 const AP_R4 = ["Improvement required","Satisfactory","Good","Excellent"];
 const AP_PCRIT = [["attendance","Attendance",1,""],["timekeeping","Timekeeping",1,""],["relations","Working relationships (with colleagues & clients)",1,""],["competency","Competency in the role",1,""]];
 const AP_TYPES = [["probation","Probation review","Initial → Mid → Final in one template, scheduled automatically from the join date"],["renewal","Contract renewal review","before a fixed-term contract ends"],
-  ["salary","Salary increase review","in the middle of the contract, or yearly for permanent staff"],["other","Other reviews","annual, quarterly, project … — HR starts them with Request review"]];
+  ["salary","Salary increase review","11 months after the contract starts (permanent staff: yearly)"],["other","Other reviews","annual, quarterly, project … — HR starts them with Request review"]];
 const AP_STDS = {probation:{id:"", type:"probation", name:"Standard", crit:AP_PCRIT, objectives:"", devPlan:""}, renewal:{id:"", type:"renewal", name:"Standard", kpi:AP_KPI}, salary:{id:"", type:"salary", name:"Standard", kpi:AP_KPI}};
 const apType = a => isSal(a) ? "salary" : a.kind === "custom" ? "other" : a.kind;
 /* probation reviews in the new form (from 4.26); the ones shared earlier keep their old layout */
