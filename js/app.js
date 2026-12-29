@@ -438,7 +438,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.36.0", SCHEMA = 2;
+const APP_VERSION = "4.37.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -930,6 +930,7 @@ function navItems(){
   if(isMgmt()) g.push(["People", [["directory","Employees","users"],["recruitment","Recruitment","brief"],["attendance","Attendance","fp"]].concat(shiftOffices().length ? [["roster","Shift Roster","cal"]] : []).concat(isHR() ? [["bpjs","Iuran BPJS","shield"]] : []).concat([["reviews","Performance","star",openTasks],["reminders","Contracts & Reminders","clock"]])]);
   else if(isLead()) g.push(["My Team", [["directory","My Team","users"],["reviews","Performance Reviews","star",openTasks]]]);
   const time = []; if(isLead()) time.push(["approvals","Approvals","check",n]);
+  if((SD().divisions || []).length && (isHR() || sdPeople().length)) time.push(["satduty","Saturday Duty","cal"]);
   time.push(["calendar","Team Calendar","cal"],["apply","Apply Request","plus"],["myrequests","My Requests","file"],["overtime","Overtime","clock",(isHR() ? otAll().filter(c => c.status === "hr").length : 0) + (isGMe() ? otAll().filter(c => c.status === "gm").length : 0) || undefined]);
   g.push(["Time Off & WFH", time]);
   if(myIv().length) g.push(["Recruitment", [["interviews","Interviews","brief",myIvPending().length]]]);
@@ -2338,7 +2339,7 @@ const otSeeAll = () => isHR() || isGMe() || isPayroll();
 function otDayInfo(e, d){
   const rec = dayRec(e, d); if(!rec) return `<span class="muted">no scan</span>`;
   if(rec.wfh) return "WFH";
-  const wd = isWorkday(d, e), sat = parse(d).getDay() === 6 ? satSched(e) : null, sc = schedFor(e), en = toMin(sat ? sat.end : sc.end), o = toMin(rec.out);
+  const wd = isWorkday(d, e), sat = daySched(e, d), sc = schedFor(e), en = toMin(sat ? sat.end : sc.end), o = toMin(rec.out);
   const work = rec.work != null ? Number(rec.work) : (rec.in && rec.out ? toMin(rec.out) - toMin(rec.in) : 0), extra = !wd ? work : o != null ? Math.max(0, o - en) : 0;
   return `${esc(rec.in || "?")}–${esc(rec.out || "?")}${!wd ? ` <span class="tag">day off</span>` : ""} · <b>${hm(extra)}</b> ${wd ? `after ${esc(sat ? sat.end : sc.end)}` : "worked"}`;
 }
@@ -3030,6 +3031,19 @@ const schedBase = e => { const os = e?.workMode === "shift" ? {} : offSched(e?.o
 /* 4.36: an employee can have their own working days (e.g. IT Support Mon–Sat) and shorter Saturday hours without a break */
 const schedFor = e => { const b = schedBase(e); return Array.isArray(e?.workDays) && e.workDays.length ? Object.assign(b, {workdays:e.workDays.map(Number)}) : b; };
 const satSched = e => e?.satHours?.start && e?.satHours?.end && (schedFor(e).workdays || []).includes(6) ? e.satHours : null;
+/* 4.37 Saturday duty (e.g. Education ONE, English Cafe): people of the chosen divisions take turns on Saturday. In a week with
+   duty (roster day "sat" on that Saturday) they work the duty hours Mon–Fri plus the Saturday hours; other weeks normal hours.
+   config.satDuty = {divisions:[], wk:{start,end,breakMin}, sat:{start,end,breakMin}}. Planned on the Saturday Duty page by HR,
+   the supervisors up the line and the chosen roster planners (stored in the roster docs — RLS 0012 / 0018). */
+const SD = () => cfg().satDuty || {};
+const sdOn = e => !!e && typeof e === "object" && e.workMode !== "shift" && offSched(e.office).mode !== "shift" && (SD().divisions || []).includes(divOf(e));
+const satOfWeek = d => { const w = parse(d).getDay(); return w === 0 ? null : addDays(d, 6 - w); };
+const sdDuty = (e, d) => { if(!sdOn(e)) return false; const sat = satOfWeek(d); return !!sat && rosterDoc(e.id, sat.slice(0, 7))?.days?.[sat.slice(8, 10)] === "sat"; };
+function daySched(e, d){
+  const w = parse(d).getDay();
+  if(sdDuty(e, d)){ const x = w === 6 ? SD().sat : SD().wk; if(x?.start && x?.end) return x; }
+  return w === 6 ? satSched(e) : null;
+}
 const SHIFTS = off => (cfg().shifts || []).filter(x => x && x.id && !x.archived && (!off || x.office === off));
 const shiftById = id => (cfg().shifts || []).find(x => x.id === id) || null;
 /* one roster document per employee per month: roster/<empId>_<YYYY-MM> → days[DD] = shift id | "off" (HR, or the person's
@@ -3047,7 +3061,7 @@ const SH_COLORS = ["#2f6fed","#f08c00","#7048e8","#0ca678","#e64980","#1098ad","
 const shiftChip = sh => sh ? `<span class="shc" style="--c:${esc(sh.color || "#2f6fed")}" title="${esc(sh.name)} ${esc(shiftHours(sh))}">${esc(sh.code)}</span>` : "";
 const isWorkday = (s, who) => { const w = parse(s).getDay();
   if(usesShift(who)){ const r = rosterOf(who, s); return r === "off" ? false : true; }   // no roster yet → counted as a working day
-  const sc = who && typeof who === "object" ? schedFor(who) : sched(); return (sc.workdays || [1,2,3,4,5]).includes(w) && !holMap(who)[s]; };
+  const sc = who && typeof who === "object" ? schedFor(who) : sched(); return ((sc.workdays || [1,2,3,4,5]).includes(w) || (w === 6 && sdDuty(who, s))) && !holMap(who)[s]; };
 const attDoc = (eid, ym) => S.D.attendance.find(a => a.empId === eid && a.month === ym);
 const monthsWithData = () => [...new Set(S.D.attendance.map(a => a.month))].sort();
 function coverage(ym){ let last = ""; for(const a of S.D.attendance) if(a.month === ym) for(const d of Object.keys(a.days||{})) if(d > last) last = d; return last; }
@@ -3071,7 +3085,7 @@ function computeAtt(e, ym, otMinDay){
     const rec = doc?.days?.[s], wd = isWorkday(s, e);
     const lv = S.D.requests.find(q => q.empId === e.id && q.status === "approved" && q.start <= s && q.end >= s);
     let status = "";
-    const sat = parse(s).getDay() === 6 ? satSched(e) : null, st = sat ? toMin(sat.start) : st0, en = sat ? toMin(sat.end) : en0, brkStd = sat ? Number(sat.breakMin) || 0 : brkStd0;
+    const sat = daySched(e, s), st = sat ? toMin(sat.start) : st0, en = sat ? toMin(sat.end) : en0, brkStd = sat ? Number(sat.breakMin) || 0 : brkStd0;
     const work = rec ? (rec.work != null ? Number(rec.work) : (rec.in && rec.out && toMin(rec.out) > toMin(rec.in) ? toMin(rec.out) - toMin(rec.in) : 0)) : 0;
     if(rec && rec.wfh){
       status = "wfh"; if(wd) r.wfh++; else r.extra++;
@@ -4969,7 +4983,7 @@ function mEmp(){
         <label class="f" style="max-width:180px"><span>Effective from</span><input type="date" name="careerFrom" value="${esc(dv(k,"careerFrom",today()))}"></label></div>
       <small class="muted">Recorded in the employee's history. The email goes only to ${esc(first(e0.id))} and never mentions salary.</small></div>` : ""}${orgSelect(k,"office","Office","offices",base.office)}
     ${dv(k,"workMode",base.workMode||"") !== "shift" && offSched(dv(k,"office",base.office||"")).mode !== "shift" ? (() => { const def = schedBase({office:dv(k,"office",base.office||"")}).workdays || [1,2,3,4,5], cur = (dv(k,"workDays", (base.workDays || def).join(",")) || "").split(",").filter(Boolean).map(Number);
-      return `<div class="f full"><span>Working days</span><div class="row" style="gap:10px;flex-wrap:wrap">${[[1,"Mon"],[2,"Tue"],[3,"Wed"],[4,"Thu"],[5,"Fri"],[6,"Sat"],[0,"Sun"]].map(([n, l]) => `<label class="chk"><input type="checkbox" data-wd="${k}" value="${n}" ${cur.includes(n) ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>
+      return `<div class="f full"><span>Working days</span><div class="row" style="gap:10px;flex-wrap:wrap">${[[1,"Mon"],[2,"Tue"],[3,"Wed"],[4,"Thu"],[5,"Fri"],[6,"Sat"],[0,"Sun"]].map(([n, l]) => `<label class="chk"><input type="checkbox" data-ewd="${k}" value="${n}" ${cur.includes(n) ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>
         <small>Default follows the office (${def.map(n => DOWL[n].slice(0, 3)).join(", ")}). Used for attendance, leave days and overtime.</small>
         ${cur.includes(6) ? `<div class="row" style="gap:10px;flex-wrap:wrap;margin-top:6px"><span class="small muted" style="align-self:center">Saturday hours (leave empty = normal hours)</span><input type="time" name="satStart" value="${esc(dv(k,"satStart",base.satHours?.start||""))}" style="width:auto"><span style="align-self:center">–</span><input type="time" name="satEnd" value="${esc(dv(k,"satEnd",base.satHours?.end||""))}" style="width:auto"><label class="chk"><input type="checkbox" name="satNoBreak" ${dv(k,"satNoBreak", base.satHours ? !Number(base.satHours.breakMin) : true) ? "checked" : ""}><span>No break</span></label></div>` : ""}</div>`; })() : ""}
     ${isHR() && e0 ? `<label class="f"><span>Manages the shift roster of</span><select name="rosterFor" multiple size="3">${(cfg().divisions || []).map(d => `<option ${(dv(k,"rosterFor",(base.rosterFor||[]).join("|"))||"").split("|").includes(d) ? "selected" : ""}>${esc(d)}</option>`).join("")}</select><small>Besides HR and the supervisors: this person may plan the shifts of everyone in these divisions (Ctrl/Cmd-click for several).</small></label>` : ""}
@@ -5120,9 +5134,41 @@ function myShiftCard(m){
     return `<div class="rs-day ${d === t ? "today" : ""}"><span class="small muted">${DOWL[parse(d).getDay()].slice(0,3)} ${Number(d.slice(8))}</span>${r === "off" ? `<b class="muted">OFF</b>` : r ? `${shiftChip(r)}<span class="small">${esc(shiftHours(r))}</span>` : `<span class="small muted">—</span>`}</div>`; }).join("")}</div>`,
     `<button class="btn link" type="button" data-act="go" data-v="roster">Schedule ${ic("right")}</button>`);
 }
+function sdSettings(ro){
+  const c = SD(), t = (p, l, v) => `<label class="f" style="max-width:130px"><span>${l}</span><input type="time" data-cfg="satDuty.${p}" value="${esc(v || "")}" ${ro ? "disabled" : ""}></label>`;
+  return `<div class="card-h" style="border-top:1px solid var(--line)"><span class="tile c3">${ic("cal")}</span><h2>Saturday duty</h2></div>
+    <div class="card-b stack"><p class="muted" style="margin:0">For divisions that take turns working on Saturday. In a week with Saturday duty the person works the shorter weekday hours plus the Saturday hours; other weeks the normal office hours. Duty is planned on the <b>Saturday Duty</b> page by HR, the supervisors and the chosen roster planners.</p>
+      <div class="row" style="gap:12px;flex-wrap:wrap">${(cfg().divisions || []).map(d => `<label class="chk"><input type="checkbox" data-sddiv="${esc(d)}" ${(c.divisions || []).includes(d) ? "checked" : ""} ${ro ? "disabled" : ""}><span>${esc(d)}</span></label>`).join("")}</div>
+      <div class="row" style="gap:12px;flex-wrap:wrap;align-items:end"><b class="small" style="min-width:150px">Mon–Fri in a duty week</b>${t("wk.start", "Start", c.wk?.start)}${t("wk.end", "End", c.wk?.end)}<label class="f" style="max-width:130px"><span>Break (min)</span><input type="number" min="0" max="180" data-cfg="satDuty.wk.breakMin" value="${Number(c.wk?.breakMin ?? 60)}" ${ro ? "disabled" : ""}></label></div>
+      <div class="row" style="gap:12px;flex-wrap:wrap;align-items:end"><b class="small" style="min-width:150px">Saturday</b>${t("sat.start", "Start", c.sat?.start)}${t("sat.end", "End", c.sat?.end)}<label class="f" style="max-width:130px"><span>Break (min)</span><input type="number" min="0" max="180" data-cfg="satDuty.sat.breakMin" value="${Number(c.sat?.breakMin ?? 0)}" ${ro ? "disabled" : ""}></label></div></div>`;
+}
+/* Saturday Duty page: who works which Saturday (divisions in config.satDuty) */
+function sdPeople(){
+  const m = me(), mine = new Set(isHR() ? E().map(x => x.id) : [m?.id].concat(isLead() ? teamAll(m.id).map(x => x.id) : []).concat(E().filter(x => rosterDivs().includes(divOf(x))).map(x => x.id)));
+  return E().filter(e => e.status !== "Resigned" && sdOn(e) && mine.has(e.id)).sort((a, b) => divOf(a).localeCompare(divOf(b)) || a.name.localeCompare(b.name));
+}
+function vSatDuty(){
+  const ym = S.ui.sdYm || today().slice(0, 7), sats = []; for(let d = `${ym}-01`; d <= monthEnd(ym); d = addDays(d, 1)) if(parse(d).getDay() === 6) sats.push(d);
+  const P = sdPeople(), c = SD(), on = (e, d) => rosterDoc(e.id, ym)?.days?.[d.slice(8, 10)] === "sat";
+  const nav = `<div class="row"><button class="btn sm" type="button" data-act="sd-ym" data-v="${addMonths(ym + "-01", -1).slice(0, 7)}">${ic("left")}</button><b>${MONL[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}</b><button class="btn sm" type="button" data-act="sd-ym" data-v="${addMonths(ym + "-01", 1).slice(0, 7)}">${ic("right")}</button></div>`;
+  return `<div class="page-h"><div><h1>Saturday Duty</h1><p>Tick who works on each Saturday. In that week they work ${esc(c.wk?.start || "?")}–${esc(c.wk?.end || "?")} Mon–Fri${c.wk?.breakMin ? ` (${c.wk.breakMin} min break)` : ""} and ${esc(c.sat?.start || "?")}–${esc(c.sat?.end || "?")} on Saturday${Number(c.sat?.breakMin) ? "" : " (no break)"}. Other weeks: normal office hours.</p></div>${nav}</div>
+  <section class="card">${!(c.divisions || []).length ? `<div class="empty"><b>No division uses Saturday duty yet</b>${isHR() ? "Choose the divisions in Settings → Working hours → Saturday duty." : ""}</div>` : !P.length ? `<div class="empty">Nobody to show.</div>` :
+    `<div class="tw"><table class="t"><thead><tr><th>Employee</th>${sats.map(d => `<th class="r">${Number(d.slice(8))} ${MONL[Number(ym.slice(5)) - 1].slice(0, 3)}${holMap(P[0])[d] ? ` <span class="tag">holiday</span>` : ""}</th>`).join("")}</tr></thead><tbody>
+    ${P.map(e => `<tr><td class="wide">${who(e.id, divOf(e))}</td>${sats.map(d => `<td class="r">${canRoster(e) ? `<input type="checkbox" data-sd="${e.id}|${d}" ${on(e, d) ? "checked" : ""} aria-label="${esc(e.name)} ${d}">` : on(e, d) ? `<span class="pill p-info">Duty</span>` : `<span class="muted">—</span>`}</td>`).join("")}</tr>`).join("")}
+    <tr class="grp"><td><b>On duty</b></td>${sats.map(d => `<td class="r"><b>${P.filter(e => on(e, d)).length}</b></td>`).join("")}</tr></tbody></table></div>`}</section>`;
+}
+async function sdToggle(key, val){
+  const [eid, d] = key.split("|"), e = emp(eid); if(!e || !canRoster(e)) return; const ym = d.slice(0, 7), dd = d.slice(8, 10);
+  const doc = clone(rosterDoc(eid, ym) || {id:`${eid}_${ym}`, empId:eid, coId:e.companyId, office:e.office, month:ym, days:{}}); doc.days = doc.days || {};
+  if(val) doc.days[dd] = "sat"; else delete doc.days[dd];
+  doc.coId = e.companyId; doc.office = e.office; doc.updatedAt = new Date().toISOString(); doc.updatedBy = S.realEmpId || S.me;
+  await run(async () => { await store.put("roster", doc);
+    if(val && eid !== S.me && d >= today()) await notify(eid, `Saturday duty on ${fmt(d)}`, `That week: ${SD().wk?.start}–${SD().wk?.end} Mon–Fri, ${SD().sat?.start}–${SD().sat?.end} on Saturday`, "satduty", "", "roster_changed"); },
+    val ? `${first(eid)} is on duty on ${fmt(d)}.` : "Removed.");
+}
 function hoursSettings(ro){
   const offs = cfg().offices || []; if(!offs.length) return "";
-  return `<div class="card-h" style="border-top:1px solid var(--line)"><span class="tile c3">${ic("clock")}</span><h2>Working hours per office</h2></div>
+  return sdSettings(ro) + `<div class="card-h" style="border-top:1px solid var(--line)"><span class="tile c3">${ic("clock")}</span><h2>Working hours per office</h2></div>
     <div class="card-b stack"><p class="muted" style="margin:0">Each office works <b>office hours</b> (the general hours above, or its own) or <b>shifts</b>. For shifts, HR defines the shifts here and plans who works when in <b>Shift Roster</b>; late arrival, early leave and overtime are then counted from each person's shift, night shifts that end the next morning count as one shift, and public holidays are normal working days when the roster says so. Single employees can be set differently on their profile (Working hours). Offices are added in Settings → Organization.</p>
     ${offs.map(o => { const os = offSched(o), mode = os.mode === "shift" ? "shift" : os.mode === "office" ? "office" : "", list = SHIFTS(o), n = E().filter(e => e.office === o && e.status !== "Resigned").length, P = `officeHours.${o}`;
       return `<div class="card" style="box-shadow:none"><div class="card-b stack" style="gap:12px"><div class="row" style="gap:12px;align-items:center"><b style="flex:1">${esc(o)} <span class="muted" style="font-weight:400">· ${n} employee${n === 1 ? "" : "s"}</span></b>
@@ -6110,7 +6156,7 @@ function render(){
   else {
     if(S.mode !== "db" && !emp(S.me)) pickMe();
     if(S.view === "system" && !realAdmin()) S.view = "dashboard";
-    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, overtime:vOvertime, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, roster:vRoster, payroll:vPayroll, bpjs:vBpjs, bank:vBank, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
+    const views = {system:vSystem, attendance:vAttendance, announcements:vAnnouncements, dashboard:vDashboard, apply:vApply, myrequests:vMyRequests, overtime:vOvertime, satduty:vSatDuty, profile:vProfile, approvals:vApprovals, calendar:vCalendar, directory:vDirectory, reviews:vReviews, recruitment:vRecruitment, interviews:vInterviews, roster:vRoster, payroll:vPayroll, bpjs:vBpjs, bank:vBank, payslips:vMyPayslips, reminders:vReminders, settings:vSettings};
     if(["recruitment","reminders","settings","attendance"].includes(S.view) && !isMgmt()) S.view = "dashboard";
     if((S.view === "bpjs" && !seeBpjs()) || (S.view === "bank" && !isPayroll())) S.view = "dashboard";
     if(S.view === "directory" && !isLead()) S.view = "dashboard";
@@ -6349,6 +6395,7 @@ document.addEventListener("click", async ev => {
     case "ot-new": S.ui.otErr = ""; S.modal = {kind:"otnew"}; renderModal(); return;
     case "ot-open": S.ui.otErr = ""; S.modal = {kind:"otview", id}; renderModal(); return;
     case "ot-tab": S.ui.otTab = v; render(); return;
+    case "sd-ym": S.ui.sdYm = v; render(); return;
     case "ot-row-add": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}; d._n = Math.min(31, (Number(d._n) || 1) + 1); renderModal(); return; }
     case "ot-row-del": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}, n = Number(d._n) || 1, i = Number(v);
       for(let j = i; j < n - 1; j++){ d["d" + j] = d["d" + (j + 1)] || ""; d["h" + j] = d["h" + (j + 1)] || ""; } delete d["d" + (n - 1)]; delete d["h" + (n - 1)]; d._n = Math.max(1, n - 1); renderModal(); return; }
@@ -6485,11 +6532,13 @@ document.addEventListener("change", async ev => {
   if(t.dataset.wipe){ S.ui.wipe = Object.assign({}, S.ui.wipe, {[t.dataset.wipe]:t.checked}); render(); return; }
   if(t.dataset.offwd !== undefined){ const o = t.dataset.offwd, w = Number(t.dataset.w), cur = offSched(o).workdays || sched().workdays || [];
     await setCfg(`officeHours.${o}.workdays`, t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
+  if(t.dataset.sd){ await sdToggle(t.dataset.sd, t.checked); return; }
+  if(t.dataset.sddiv !== undefined){ const cur = SD().divisions || [], d = t.dataset.sddiv; await setCfg("satDuty.divisions", t.checked ? [...new Set(cur.concat([d]))] : cur.filter(x => x !== d)); return; }
   if(t.dataset.wd){ const w = Number(t.dataset.wd), cur = sched().workdays || []; await setCfg("schedule.workdays", t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.classList.contains("flow-add") && t.value){ const g = t.dataset.g || "staff", key = FLOW_GROUPS.find(x => x[0] === g)[2]; await setCfg(key + "." + t.dataset.k, (flowsOf(g)[t.dataset.k] || []).concat([t.value])); return; }
   if(t.dataset.machf){ const [id, f] = t.dataset.machf.split("|"); if(!["fmt","office"].includes(f)) return; return setCfg("machines", MACHINES().map(m => m.id === id ? Object.assign({}, m, {[f]:t.value}) : m)); }
   if(t.dataset.holmode !== undefined){ const hs = clone(cfg().holidays || []), h = hs[Number(t.dataset.holmode)]; if(h && CB_MODES[t.value]){ h.mode = t.value; await setCfg("holidays", hs); } return; }
-  if(t.dataset.wd){ const k = t.dataset.wd, box = t.closest(".f"); S.drafts[k] = S.drafts[k] || {}; S.drafts[k].workDays = [...box.querySelectorAll("[data-wd]")].filter(x => x.checked).map(x => x.value).join(","); renderModal(); return; }
+  if(t.dataset.ewd){ const k = t.dataset.ewd, box = t.closest(".f"); S.drafts[k] = S.drafts[k] || {}; S.drafts[k].workDays = [...box.querySelectorAll("[data-ewd]")].filter(x => x.checked).map(x => x.value).join(","); renderModal(); return; }
   if(t.dataset.uses && isHR()){ const [eid, lt] = t.dataset.uses.split(":"), e = clone(emp(eid)); if(!e) return; const n = Math.max(0, Math.min(20, Math.round(Number(t.value) || 0)));
     e.leaveUsesPrior = Object.assign({}, e.leaveUsesPrior || {}, {[lt]:n}); await run(() => store.put("employees", e), `${LT()[lt]?.name}: ${n} time(s) before the HRM saved.`); return; }
   if(t.dataset.cfg){ const val = t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" && t.placeholder ? "" : Number(t.value||0)) : t.value; await setCfg(t.dataset.cfg, val); if(/^hrd(Approver|Backup)$/.test(t.dataset.cfg) && canCfg(t.dataset.cfg)) await reassignHrdSteps(); return; }
