@@ -438,7 +438,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.38.2", SCHEMA = 2;
+const APP_VERSION = "4.38.3", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -2346,6 +2346,8 @@ function unpaidPayFor(e, ym, sal){ const d = leaveMonth(e, ym).unpaid || 0; sal 
 function otPayFor(empId, ym){ const e = emp(empId); if(!e) return 0; let h = 0;
   for(const c of otAll()) if(c.empId === empId && c.status === "approved") for(const ln of c.lines || []) if(ln.pm === ym && Number(ln.ok) > 0) h += Number(ln.ok);
   return h ? (otLinePay(e, {ok:h}, ym) || 0) : 0; }
+const otSpan = (a, b) => { const x = toMin(a), y = toMin(b); if(x == null || y == null || x === y) return 0; const m = y > x ? y - x : y + 1440 - x; return Math.floor(m / 30) / 2; };   // 4.38.3: hours from start–end (past midnight allowed), in steps of 0.5
+const otTime = l => l.start && l.end ? `${l.start}–${l.end}` : "";
 const otTotal = (lines, f) => Math.round(lines.reduce((s, l) => s + (Number(l[f]) || 0), 0) * 100) / 100;
 const otSeeAll = () => isHR() || isGMe() || isPayroll();
 /* what the attendance says about a day (for HRD's check) */
@@ -2372,22 +2374,22 @@ function vOvertime(){
       : `<div class="empty">${tab === "mine" ? "You haven't claimed any overtime yet." : "Nothing here."}</div>`}</section>`;
 }
 function mOtNew(){
-  const k = "ot-new", n = Math.max(1, Number(dv(k, "_n", 1)) || 1), rows = Array.from({length:n}, (_, i) => [dv(k, "d" + i, ""), dv(k, "h" + i, "")]);
-  const tot = Math.round(rows.reduce((s, [, h]) => s + (Number(h) || 0), 0) * 100) / 100;
+  const k = "ot-new", n = Math.max(1, Number(dv(k, "_n", 1)) || 1), rows = Array.from({length:n}, (_, i) => [dv(k, "d" + i, ""), dv(k, "s" + i, ""), dv(k, "e" + i, "")]);
+  const tot = Math.round(rows.reduce((s, [, a, b]) => s + otSpan(a, b), 0) * 100) / 100;
   return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h"><span class="tile c2">${ic("clock")}</span><h2>New overtime claim</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b stack"><label class="f"><span>Reason for the overtime *</span><textarea name="reason" placeholder="e.g. Month-end closing, client event in Ubud">${esc(dv(k, "reason", ""))}</textarea></label>
-    <div class="tw"><table class="t"><thead><tr><th>Date *</th><th>Hours *</th><th></th></tr></thead><tbody>${rows.map(([d, h], i) => `<tr><td><input type="date" name="d${i}" value="${esc(d)}" max="${today()}"></td><td><input type="number" name="h${i}" min="0.5" max="16" step="0.5" value="${esc(h)}" data-rerender="1" style="width:110px"></td><td class="r">${n > 1 ? `<button class="ib plain" type="button" data-act="ot-row-del" data-v="${i}" aria-label="Remove">${ic("x")}</button>` : ""}</td></tr>`).join("")}
-      <tr class="grp"><td><button class="btn sm" type="button" data-act="ot-row-add">${ic("plus")}Add a date</button></td><td><b>${tot} h</b> total</td><td></td></tr></tbody></table></div>
-    <p class="small muted" style="margin:0">HRD checks the hours against your attendance and may adjust them. Hours are in steps of 0.5.</p>
+    <div class="tw"><table class="t"><thead><tr><th>Date *</th><th>Start *</th><th>End *</th><th class="r">Hours</th><th></th></tr></thead><tbody>${rows.map(([d, a, b], i) => `<tr><td><input type="date" name="d${i}" value="${esc(d)}" max="${today()}"></td><td><input type="time" name="s${i}" value="${esc(a)}" data-rerender="1" style="width:auto"></td><td><input type="time" name="e${i}" value="${esc(b)}" data-rerender="1" style="width:auto"></td><td class="r num"><b>${a && b ? otSpan(a, b) + " h" : "—"}</b></td><td class="r">${n > 1 ? `<button class="ib plain" type="button" data-act="ot-row-del" data-v="${i}" aria-label="Remove">${ic("x")}</button>` : ""}</td></tr>`).join("")}
+      <tr class="grp"><td colspan="3"><button class="btn sm" type="button" data-act="ot-row-add">${ic("plus")}Add a date</button></td><td class="r num"><b>${tot} h</b></td><td></td></tr></tbody></table></div>
+    <p class="small muted" style="margin:0">Enter when the overtime started and ended (an end before the start means past midnight). Hours are counted in steps of 0.5. HRD checks them against the attendance machine and your laptop activity, and may adjust them.</p>
     ${S.ui.otErr ? `<ul class="errs"><li>${esc(S.ui.otErr)}</li></ul>` : ""}</div>
   <div class="md-f"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="button" data-act="ot-submit">${ic("check")}Submit claim</button></div></form>`;
 }
 async function otSubmit(){
   const k = "ot-new", n = Math.max(1, Number(dv(k, "_n", 1)) || 1), me0 = me(), t = today();
-  const lines = Array.from({length:n}, (_, i) => ({date:dv(k, "d" + i, ""), hours:Math.round((Number(dv(k, "h" + i, "")) || 0) * 2) / 2})).filter(l => l.date || l.hours);
+  const lines = Array.from({length:n}, (_, i) => { const a = dv(k, "s" + i, ""), b = dv(k, "e" + i, ""); return {date:dv(k, "d" + i, ""), start:a, end:b, hours:otSpan(a, b)}; }).filter(l => l.date || l.start || l.end);
   const reason = String(dv(k, "reason", "") || "").trim();
   const dup = lines.find((l, i) => lines.findIndex(x => x.date === l.date) !== i), taken = lines.find(l => otAll().some(c => c.empId === S.me && !["rejected","cancelled"].includes(c.status) && (c.lines || []).some(x => x.date === l.date)));
-  const err = !reason ? "Write the reason for the overtime." : !lines.length ? "Add at least one date." : lines.some(l => !/^\d{4}-\d{2}-\d{2}$/.test(l.date)) ? "Every line needs a date." : lines.some(l => !(l.hours > 0 && l.hours <= 16)) ? "Every line needs the hours (0.5 – 16)." : lines.some(l => l.date > t) ? "Overtime can only be claimed after it was worked." : me0?.joinDate && lines.some(l => l.date < me0.joinDate) ? "A date is before your join date." : dup ? `${fmt(dup.date)} is listed twice.` : taken ? `You already claimed ${fmt(taken.date)}.` : lines.find(l => !otPayMonth(l.date, t)) ? `${fmt(lines.find(l => !otPayMonth(l.date, t)).date)} is past the cut-off — it can't be claimed anymore.` : null;
+  const err = !reason ? "Write the reason for the overtime." : !lines.length ? "Add at least one date." : lines.some(l => !/^\d{4}-\d{2}-\d{2}$/.test(l.date)) ? "Every line needs a date." : lines.some(l => !l.start || !l.end) ? "Every date needs a start and an end time." : lines.some(l => !(l.hours > 0 && l.hours <= 16)) ? "Each date must be 0.5 to 16 hours (check the start and end times)." : lines.some(l => l.date > t) ? "Overtime can only be claimed after it was worked." : me0?.joinDate && lines.some(l => l.date < me0.joinDate) ? "A date is before your join date." : dup ? `${fmt(dup.date)} is listed twice.` : taken ? `You already claimed ${fmt(taken.date)}.` : lines.find(l => !otPayMonth(l.date, t)) ? `${fmt(lines.find(l => !otPayMonth(l.date, t)).date)} is past the cut-off — it can't be claimed anymore.` : null;
   if(err){ S.ui.otErr = err; renderModal(); return; }
   for(const l of lines) l.pm = otPayMonth(l.date, t);
   const total = otTotal(lines, "hours"), nn = await nextNumber("OT", t.slice(0, 4)), now = new Date().toISOString(), hd = hrdApprover(me0);
@@ -2395,7 +2397,7 @@ async function otSubmit(){
   const ok = await run(async () => {
     await store.put("overtime", c);
     for(const h of (hd ? [hd] : activeE().filter(x => x.role === "hrd"))) await notify(h.id, `Overtime claim to check — ${nm(S.me)}`, `${total} h · ${c.lines.map(l => fmt(l.date)).join(", ")}`, "overtime", c.id, "ot_new",
-      {heading:"An overtime claim needs your check", intro:`${nm(S.me)} claimed ${total} hour(s) of overtime. Please check the hours against the attendance and approve the hours you accept — it then goes to the General Manager.`, rows:[["Employee", nm(S.me)], ["Dates", c.lines.map(l => `${fmt(l.date)} (${l.hours} h)`).join(", ")], ["Reason", c.reason]], tone:"info", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
+      {heading:"An overtime claim needs your check", intro:`${nm(S.me)} claimed ${total} hour(s) of overtime. Please check the hours against the attendance and approve the hours you accept — it then goes to the General Manager.`, rows:[["Employee", nm(S.me)], ["Dates", c.lines.map(l => `${fmt(l.date)} ${otTime(l)} (${l.hours} h)`).join(", ")], ["Reason", c.reason]], tone:"info", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
     if(me0?.supervisorId) await notify(me0.supervisorId, `${nm(S.me)} claimed overtime`, `${total} h · for your information`, "overtime", c.id, "ot_lead");
     audit("overtime_claimed", c.no, `${total} h`);
   }, `${c.no} sent to HRD.`);
@@ -2410,7 +2412,7 @@ function mOtView(){
   return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h">${av(c.empId)}<h2>Overtime claim<br><span class="small muted" style="font-family:var(--f-body);font-weight:500">${esc(c.no)} · ${esc(nm(c.empId))}</span></h2><span class="pill ${OT_ST[c.status]?.[1] || ""}">${OT_ST[c.status]?.[0] || ""}</span><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b stack"><div class="kv"><div><span>Employee</span>${esc(e.position || "")} · ${esc(divOf(e))}</div><div><span>Submitted</span>${fmt(String(c.createdAt).slice(0, 10))}</div><div style="grid-column:1/-1"><span>Reason</span>${esc(c.reason)}</div></div>
     <div class="tw"><table class="t rt"><thead><tr><th>Date</th><th class="r">Claimed</th>${seeScan ? "<th>Attendance</th>" : ""}<th class="r">Approved</th><th>Paid with</th>${money ? `<th class="r">Amount</th>` : ""}</tr></thead><tbody>${c.lines.map((l, i) => { const v = okv(l, i), p = money && v != null ? otLinePay(e, {ok:v}, l.pm) : null; return `<tr>
-      <td data-l="Date">${fmt(l.date)} <span class="small muted">${DOWL[parse(l.date).getDay()].slice(0, 3)}</span></td><td data-l="Claimed" class="r num">${l.hours} h</td>${seeScan ? `<td data-l="Attendance" class="small">${otDayInfo(e, l.date)}</td>` : ""}
+      <td data-l="Date">${fmt(l.date)} <span class="small muted">${DOWL[parse(l.date).getDay()].slice(0, 3)}</span></td><td data-l="Claimed" class="r num">${otTime(l) ? `<span class="small" style="display:block">${esc(otTime(l))}</span>` : ""}${l.hours} h</td>${seeScan ? `<td data-l="Attendance" class="small">${otDayInfo(e, l.date)}</td>` : ""}
       <td data-l="Approved" class="r num">${hrNow ? `<input type="number" name="ok${i}" min="0" max="16" step="0.5" value="${esc(dv(k, "ok" + i, l.ok ?? l.hours))}" data-rerender="1" style="width:90px">` : v != null ? `<b>${v} h</b>` : "—"}</td>
       <td data-l="Paid with" class="small">${MONL[Number(l.pm.slice(5)) - 1]} ${l.pm.slice(0, 4)}</td>${money ? `<td data-l="Amount" class="r num">${p != null ? rp(p) : `<span class="small muted">no salary recorded</span>`}</td>` : ""}</tr>`; }).join("")}
       <tr class="grp"><td><b>Total</b></td><td class="r num"><b>${c.total} h</b></td>${seeScan ? "<td></td>" : ""}<td class="r num"><b>${okSum != null && (hrNow || c.okTotal != null) ? okSum + " h" : "—"}</b></td><td></td>${money ? `<td class="r num"><b>${pay ? rp(pay) : "—"}</b></td>` : ""}</tr></tbody></table></div>
@@ -2437,7 +2439,7 @@ async function otHR(id, yes){
   const ok = await run(async () => {
     await store.put("overtime", c);
     if(yes && gm) await notify(gm.id, `Overtime to approve — ${nm(c.empId)}`, `${c.okTotal} h checked by ${nm(by)}`, "overtime", c.id, "ot_gm",
-      {heading:"An overtime claim is waiting for your approval", intro:`HRD (${nm(by)}) checked the overtime of ${nm(c.empId)} and approved ${c.okTotal} hour(s).`, rows:[["Employee", nm(c.empId)], ["Dates", c.lines.map(l => `${fmt(l.date)} (${l.ok} h)`).join(", ")], ["Reason", c.reason]], tone:"info", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
+      {heading:"An overtime claim is waiting for your approval", intro:`HRD (${nm(by)}) checked the overtime of ${nm(c.empId)} and approved ${c.okTotal} hour(s).`, rows:[["Employee", nm(c.empId)], ["Dates", c.lines.map(l => `${fmt(l.date)} ${otTime(l)} (${l.ok} h)`).join(", ")], ["Reason", c.reason]], tone:"info", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
     if(!yes) await notify(c.empId, "Your overtime claim was rejected", `${c.no} · “${note.slice(0, 100)}”`, "overtime", c.id, "ot_result", {heading:"Your overtime claim was not approved", intro:`HRD rejected ${c.no}.`, quote:note, tone:"bad", cta:{label:"Open the claim", go:"overtime", ref:c.id}});
     audit(yes ? "overtime_checked" : "overtime_rejected", c.no, `${c.okTotal} h`);
   }, yes ? (gm ? `Sent to ${gm.name} for approval.` : "Checked — but no General Manager is set (Settings → Approval Flows).") : "Claim rejected.");
@@ -6462,7 +6464,7 @@ document.addEventListener("click", async ev => {
     case "sal-up-x": S.ui.salUp = null; render(); return;
     case "ot-row-add": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}; d._n = Math.min(31, (Number(d._n) || 1) + 1); renderModal(); return; }
     case "ot-row-del": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}, n = Number(d._n) || 1, i = Number(v);
-      for(let j = i; j < n - 1; j++){ d["d" + j] = d["d" + (j + 1)] || ""; d["h" + j] = d["h" + (j + 1)] || ""; } delete d["d" + (n - 1)]; delete d["h" + (n - 1)]; d._n = Math.max(1, n - 1); renderModal(); return; }
+      for(let j = i; j < n - 1; j++) for(const f of ["d","s","e"]) d[f + j] = d[f + (j + 1)] || ""; for(const f of ["d","s","e"]) delete d[f + (n - 1)]; d._n = Math.max(1, n - 1); renderModal(); return; }
     case "ot-submit": await otSubmit(); return;
     case "ot-hr": await otHR(id, v === "1"); return;
     case "ot-gm": await otGM(id, v === "1"); return;

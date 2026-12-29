@@ -211,3 +211,6 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 ### v4.38.2 — unpaid leave deduction
 - Deduction column "Unpaid Leave" (added to `PAY_DEFAULT.deduction`). Salary template fills it with `unpaidPayFor(e, ym)` = basic salary ÷ `effDays(e, ym)` × approved unpaid leave days of that month (`leaveMonth(e, ym).unpaid`, working days).
 - Overtime pay is computed on the month's total approved hours (`otPayFor`), rounded once.
+
+### v4.38.3 — overtime start / end per date
+- Each claim line has `start` / `end` (HH:MM); `hours = otSpan(start, end)` (past midnight allowed, rounded down to 0.5). Shown to HRD next to the attendance scans; included in the notifications.
