@@ -443,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.42.4", SCHEMA = 2;
+const APP_VERSION = "4.42.5", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1496,10 +1496,11 @@ function vCalendar(){
     // whole day tinted by the strongest kind shown: public holiday › cuti bersama that deducts annual leave › cuti bersama as company holiday
     const tint = shown.some(h => h.kind !== "cuti") ? "h-ph" : shown.some(h => cbMode(h) === "deduct") ? "h-cbd" : shown.some(h => cbMode(h) === "holiday") ? "h-cbh" : "";
     cells += `<div class="d ${inM?"":"out"} ${w===0||w===6?"we":""} ${s===t?"today":""} ${tint}"><span class="dn">${d.getDate()}</span>${shown.map(h => `<span class="hol ${hCountry(h) === "AU" ? "au" : ""} ${h.kind === "cuti" ? "cb" : ""} ${cbMode(h) === "work" ? "wk" : ""}" title="${esc(HCAL[hCountry(h)])} · ${h.kind === "cuti" ? "Cuti bersama — " + CB_MODES[cbMode(h)] : "Public holiday"}"><b>${hCountry(h)}</b> ${esc(h.name)}</span>`).join("")}
-      ${on.map(r => `<button type="button" class="chip ${r.status==="pending"?"pd":r.kind==="wfh"?"wf":"lv"}" data-act="open-req" data-id="${r.id}" title="${esc(nm(r.empId))} · ${esc(typeName(r))} · ${r.status}" style="border:0;text-align:left">${esc(first(r.empId))}</button>`).join("")}</div>`;
+      ${on.map(r => { const t = `${nm(r.empId)} · ${r.kind === "wfh" ? "WFH" : "On leave"}`;   // 4.42.5: no leave type or reason on the shared calendar
+        return calOpen(r) ? `<button type="button" class="chip ${r.kind==="wfh"?"wf":"lv"}" data-act="open-req" data-id="${r.id}" title="${esc(t)}" style="border:0;text-align:left">${esc(first(r.empId))}</button>` : `<span class="chip ${r.kind==="wfh"?"wf":"lv"}" title="${esc(t)}">${esc(first(r.empId))}</span>`; }).join("")}</div>`;
     d.setDate(d.getDate()+1); if(i >= 34 && d.getMonth() !== m-1 && (i+1) % 7 === 0) break; }
   const monthList = reqs.filter(r => overlap(r.start, r.end, `${S.ui.cal}-01`, `${S.ui.cal}-31`)).sort((a,b) => a.start.localeCompare(b.start));
-  return `<div class="page-h"><div><h1>Team Calendar</h1><p>Blue is leave, green is work from home, dashed means still waiting for approval. Public holidays are marked <b>ID</b> (Indonesia) or <b>AU</b> (Australia) — each employee follows one, set on their profile.</p></div>
+  return `<div class="page-h"><div><h1>Team Calendar</h1><p>Who is on leave or working from home — approved requests only. Public holidays are marked <b>ID</b> (Indonesia) or <b>AU</b> (Australia) — each employee follows one, set on their profile.</p></div>
     <div class="row"><select id="cal-dept" aria-label="Division" style="width:auto"><option value="">All divisions</option>${depts.map(x => `<option ${dept===x?"selected":""}>${esc(x)}</option>`).join("")}</select>
     <select id="cal-hol" aria-label="Public holidays" style="width:auto"><option value="">ID + AU holidays</option><option value="ID" ${S.ui.calHol==="ID"?"selected":""}>Indonesian holidays</option><option value="AU" ${S.ui.calHol==="AU"?"selected":""}>Australian holidays</option></select>
     <div class="seg"><button type="button" data-act="calk" data-v="all" aria-pressed="${kind==="all"}">All</button><button type="button" data-act="calk" data-v="leave" aria-pressed="${kind==="leave"}">Leave</button><button type="button" data-act="calk" data-v="wfh" aria-pressed="${kind==="wfh"}">WFH</button></div></div></div>
@@ -1507,8 +1508,10 @@ function vCalendar(){
     <div class="cal">${cells}</div>
     <div class="cal-legend" aria-label="Legend"><span><i class="lg h-ph"></i>Public holiday</span><span><i class="lg h-cbd"></i>Cuti bersama · deducts annual leave</span><span><i class="lg h-cbh"></i>Cuti bersama · company holiday</span>
       <span><i class="lg lv"></i>Leave</span><span><i class="lg wf"></i>WFH</span><span class="muted">ID = Indonesia · AU = Australia</span></div></section>
-  <section class="card"><div class="card-h"><h2>This month</h2><span class="tag">${monthList.length}</span></div>${reqTable(monthList, {empty:"No leave or WFH in this month."})}</section>`;
+  <section class="card"><div class="card-h"><h2>This month</h2><span class="tag">${monthList.length}</span></div>${monthList.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>Away</th><th>Dates</th></tr></thead><tbody>${monthList.map(r => `<tr${calOpen(r) ? ` class="click" data-act="open-req" data-id="${r.id}"` : ""}><td class="wide">${who(r.empId, divOf(emp(r.empId)) || "")}</td><td data-l="Away"><span class="chip ${r.kind === "wfh" ? "wf" : "lv"}" style="display:inline-block">${r.kind === "wfh" ? "WFH" : "On leave"}</span></td><td data-l="Dates">${fmt(r.start)}${r.end !== r.start ? ` – ${fmt(r.end)}` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><b>Nobody away this month</b>No approved leave or WFH.</div>`}</section>`;
 }
+/* the details of a request (type, reason, documents) open only for the employee, their supervisor, its approvers and HRD */
+const calOpen = r => r.empId === S.me || isHR() || emp(r.empId)?.supervisorId === S.me || (r.steps || []).some(st => st.approverId === S.me);
 
 /* ---------- directory ---------- */
 function vDirectory(){
@@ -6318,7 +6321,7 @@ document.addEventListener("click", async ev => {
       const r = await sendRich(m0, {subject:"Test email", heading:"Email notifications are working", intro:"This is a test from the ONEderland HRM. If you can read this, approvals, reviews, announcements and reminders will reach people by email too.", rows:[["Sent by", nm(m0.id)], ["Time", new Date().toLocaleString()]], tone:"ok", cta:{label:"Open HRM", go:"dashboard", ref:""}});
       toast(r.ok ? `Test email sent to ${m0.email}.` : `Not sent: ${r.reason}.`); return; }
     case "notif-settings": S.pop = null; S.ui.stab = "notif"; return go("settings");
-    case "open-req": S.pop = null; S.modal = {kind:"req", id}; renderTop(); renderModal(); return;
+    case "open-req": { const r0 = S.D.requests.find(x => x.id === id); if(r0 && !calOpen(r0)) return; S.pop = null; S.modal = {kind:"req", id}; renderTop(); renderModal(); return; }
     case "open-emp": S.modal = null; S.q = ""; return go("profile", {id, tab:b.dataset.tab});
     case "kind": S.drafts.apply = Object.assign(S.drafts.apply||{}, {kind:v}); S.ui.applyTried = false; render(); return;
     case "apply-reset": S.drafts.apply = {kind:dv("apply","kind","leave")}; S.ui.applyTried = false; render(); return;
