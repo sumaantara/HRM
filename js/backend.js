@@ -596,7 +596,7 @@
       if (error) { let d = {}; try { d = await error.context.json(); } catch (e) { /* none */ } throw { message: d.error === "not_allowed" ? "only Admin can delete accounts (not the owner's or your own)" : "the sign-in account couldn't be deleted (" + String(d.error || error.message || "server error").replace(/_/g, " ") + ")" }; }
       return data;
     },
-    async removePayslip(path) { const { error } = await sb.storage.from("payslips").remove([path]); if (error) throw mapErr(error); },
+    async removePayslip(path) { const { error } = await sb.storage.from("payslips").remove([path, "_data/" + String(path).replace(/\.pdf$/, ".json")]); if (error) throw mapErr(error); },
     async kiosk(action, extra) {
       const { data, error } = await sb.functions.invoke("kiosk", { body: Object.assign({ action }, extra || {}) });
       if (error) { let d = {}; try { d = await error.context.json(); } catch (e) { /* none */ } throw { code: d.error || "server_error", message: ({ not_allowed: "not allowed", no_consent: "the employee hasn't given consent", weak_pin: "PIN too easy to guess", bad_request: "invalid input" })[d.error] || String(d.error || error.message || "server error").replace(/_/g, " ") }; }
@@ -615,7 +615,14 @@
       if (error) { let d = {}; try { d = await error.context.json(); } catch (e) { /* none */ } throw { code: d.error || "server_error", message: String(d.error || error.message || "server error").replace(/_/g, " "), detail: d.detail || "" }; }
       return data;
     },
-    async downloadPayslip(path, filename) {
+    // 4.41: the server rebuilds the PDF with the employee's current date of birth as password; slips published before that use the stored PDF
+    async downloadPayslip(path, filename, empId, period) {
+      if (empId && period) {
+        const { data: r, error: fe } = await sb.functions.invoke("payslip", { body: { action: "download", items: [{ empId, period }] } });
+        if (fe) { let d = {}; try { d = await fe.context.json(); } catch (e) { /* none */ } throw { code: d.error || "server_error", message: String(d.error || fe.message || "server error").replace(/_/g, " ") }; }
+        if (r?.error) throw { code: r.error, message: String(r.error).replace(/_/g, " ") };
+        if (r?.pdf) { const bin = atob(r.pdf), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); await downloads.save({ filename, data: new Blob([u], { type: "application/pdf" }) }); return; }
+      }
       const { data, error } = await sb.storage.from("payslips").download(path);
       if (error) throw mapErr(error);
       await downloads.save({ filename, data });

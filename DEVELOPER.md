@@ -229,3 +229,9 @@ Notifications were readable by every signed-in member. Now read/update/delete on
   exact same full name; otherwise it is new and gets `nextEmpNo(company, taken, "EMP-")` (company code + number, EMP- without a company).
 - The Supervisor column takes a full name (an ID still works; the old "Supervisor Employee ID" header is still read). Names are resolved
   against the file first, then the HRM; an ambiguous or unknown name leaves the supervisor empty with a warning.
+
+## v4.41 — payslip password follows the current date of birth
+- `payslip` function (v14): "generate" also stores the slip content at storage `payslips/_data/<emp>/<period>.json` (pictures by
+  `_assets/` path; payroll-only by the bucket policy). New action "download" (the employee themself or payroll) rebuilds the PDF from
+  it and locks it with the CURRENT birth date; slips published before 4.41 return `{fallback:true}` and the stored PDF is used.
+- `HRM.downloadPayslip(path, filename, empId, period)` calls it; `removePayslip` also removes the JSON.

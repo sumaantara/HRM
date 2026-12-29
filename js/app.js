@@ -443,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.40", SCHEMA = 2;
+const APP_VERSION = "4.41", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -3979,8 +3979,8 @@ const PW_HINT = "The PDF is protected with a password: your date of birth as DDM
 
 async function downloadSlip(x){
   const e = emp(x.empId);
-  try { await window.HRM.downloadPayslip(x.file, `Payslip_${(e?.name || x.empId).replace(/[^A-Za-z0-9]+/g, "_")}_${periodLabel(x.period).replace(" ", "_")}.pdf`); }
-  catch(err){ toast("The payslip couldn't be downloaded. Try again."); }
+  try { await window.HRM.downloadPayslip(x.file, `Payslip_${(e?.name || x.empId).replace(/[^A-Za-z0-9]+/g, "_")}_${periodLabel(x.period).replace(" ", "_")}.pdf`, x.empId, x.period); }
+  catch(err){ toast(err?.code === "no_birth_date" ? "Add the date of birth on the profile first — it is the payslip password." : "The payslip couldn't be downloaded. Try again."); }
 }
 function pPayslips(e){
   const list = mySlips(e.id), self = e.id === S.me;
