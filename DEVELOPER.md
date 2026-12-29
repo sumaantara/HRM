@@ -214,3 +214,6 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 
 ### v4.38.3 — overtime start / end per date
 - Each claim line has `start` / `end` (HH:MM); `hours = otSpan(start, end)` (past midnight allowed, rounded down to 0.5). Shown to HRD next to the attendance scans; included in the notifications.
+
+### v4.38.4 — role report by position
+- Settings → Review templates → Salary maps **positions** (from the employee profiles, `rrPositions`) to role reports: `config.rrMapPos[rrKey(position)][t]`. `rrDefaultRoles` uses the position map first, the old division map (`rrMap`) only as a fallback.
