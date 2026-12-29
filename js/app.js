@@ -443,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.42.2", SCHEMA = 2;
+const APP_VERSION = "4.42.3", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1488,7 +1488,7 @@ function vCalendar(){
   if(!S.ui.cal) S.ui.cal = today().slice(0,7);
   const [y,m] = S.ui.cal.split("-").map(Number), f = new Date(y, m-1, 1), start = new Date(f); start.setDate(1 - (f.getDay()+6)%7);
   const holL = {}; for(const h of (cfg().holidays||[])) (holL[h.date] ||= []).push(h); const t = today(), dept = S.ui.calDept || "", kind = S.ui.calKind || "all", depts = [...new Set((cfg().divisions||[]).concat(E().map(divOf).filter(Boolean)))];
-  const reqs = S.D.requests.filter(r => ["approved","pending"].includes(r.status) && (!dept || divOf(emp(r.empId)) === dept) && (kind === "all" || r.kind === kind));
+  const reqs = S.D.requests.filter(r => r.status === "approved" && (!dept || divOf(emp(r.empId)) === dept) && (kind === "all" || r.kind === kind));
   let cells = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => `<div class="dw">${d}</div>`).join(""); const d = new Date(start);
   for(let i = 0; i < 42; i++){ const s = iso(d), w = d.getDay(), inM = d.getMonth() === m-1;
     const on = reqs.filter(r => r.start <= s && r.end >= s && (unitOf(r) === "calendar" || (w !== 0 && w !== 6 && !holMap(emp(r.empId))[s])));
@@ -1506,7 +1506,7 @@ function vCalendar(){
   <section class="card" style="overflow:hidden"><div class="card-h"><h2>${MONL[m-1]} ${y}</h2><div class="row" style="gap:6px"><button class="ib" type="button" data-act="calm" data-v="-1" aria-label="Previous month">${ic("left")}</button><button class="btn sm" type="button" data-act="calm" data-v="0">Today</button><button class="ib" type="button" data-act="calm" data-v="1" aria-label="Next month">${ic("right")}</button></div></div>
     <div class="cal">${cells}</div>
     <div class="cal-legend" aria-label="Legend"><span><i class="lg h-ph"></i>Public holiday</span><span><i class="lg h-cbd"></i>Cuti bersama · deducts annual leave</span><span><i class="lg h-cbh"></i>Cuti bersama · company holiday</span>
-      <span><i class="lg lv"></i>Leave</span><span><i class="lg wf"></i>WFH</span><span><i class="lg pd"></i>Waiting for approval</span><span class="muted">ID = Indonesia · AU = Australia</span></div></section>
+      <span><i class="lg lv"></i>Leave</span><span><i class="lg wf"></i>WFH</span><span class="muted">ID = Indonesia · AU = Australia</span></div></section>
   <section class="card"><div class="card-h"><h2>This month</h2><span class="tag">${monthList.length}</span></div>${reqTable(monthList, {empty:"No leave or WFH in this month."})}</section>`;
 }
 
