@@ -72,12 +72,12 @@ const COLS = ["employees","private","requests","candidates","tasks","reviews","r
 const DEFAULT_CONFIG = {
   flows:{wfh:["supervisor"], annual:["supervisor","hrd"], bereavement:["supervisor","hrd"], marriage:["supervisor","hrd"], maternity:["supervisor","hrd"], paternity:["supervisor","hrd"], sick:["supervisor","hrd"], unpaid:["supervisor","hrd","gm"]},
   leaveTypes:{
-    annual:{name:"Annual Leave", track:true, renewal:12, au:16, carry:true, probation:0, unit:"work", paid:true, doc:false, gender:"all", active:true},
-    bereavement:{name:"Bereavement Leave", track:true, renewal:3, probation:0, unit:"work", paid:true, doc:false, gender:"all", active:true},
-    marriage:{name:"Marriage Leave", track:true, renewal:3, probation:0, unit:"work", paid:true, doc:true, gender:"all", active:true},
-    maternity:{name:"Maternity Leave", track:true, renewal:30, pkwtt:90, probation:0, unit:"calendar", paid:true, doc:true, gender:"F", active:true},
-    paternity:{name:"Paternity Leave", track:true, renewal:2, probation:0, unit:"work", paid:true, doc:false, gender:"M", active:true},
-    sick:{name:"Sick Leave", track:true, renewal:14, probation:0, unit:"work", paid:true, doc:true, gender:"all", active:true},
+    annual:{name:"Annual Leave", track:true, renewal:12, pkwtt:20, au:16, carry:true, probation:0, unit:"work", paid:true, doc:false, gender:"all", active:true},
+    bereavement:{name:"Bereavement Leave", track:true, renewal:0, pkwtt:3, probation:0, unit:"work", paid:true, doc:false, gender:"all", active:true},
+    marriage:{name:"Marriage Leave", track:true, renewal:0, pkwtt:3, probation:0, unit:"work", paid:true, doc:true, gender:"all", active:true},
+    maternity:{name:"Maternity Leave", track:true, renewal:30, pkwtt:90, maxUses:3, probation:0, unit:"calendar", paid:true, doc:true, gender:"F", active:true},
+    paternity:{name:"Paternity Leave", track:true, renewal:0, pkwtt:7, maxUses:3, probation:0, unit:"work", paid:true, doc:false, gender:"M", active:true},
+    sick:{name:"Sick Leave", track:true, renewal:5, pkwtt:6, probation:0, unit:"work", paid:true, doc:true, gender:"all", active:true},
     unpaid:{name:"Unpaid Leave", track:false, renewal:0, probation:0, unit:"work", paid:false, doc:false, gender:"all", active:true}
   },
   wfhMaxPerMonth:0, contractReminderDays:30, contractFlagMonths:6,
@@ -198,6 +198,8 @@ const reqRows = r => [["Request", `${typeName(r)} · ${r.no}`], ["Employee", nm(
 const unitOf = r => r.kind === "wfh" ? "work" : (LT()[r.type]?.unit || "work");
 const pendingFor = id => S.D.requests.filter(r => r.status === "pending" && r.steps[r.current]?.approverId === id);
 /* Leave quota = ledger of grants/adjustments on the employee profile (HRD only) minus approved & pending leave. */
+/* lifetime limit (e.g. maternity / paternity 3×): approved + pending requests in the HRM + times HRD recorded from before the HRM (employee.leaveUsesPrior) */
+const usesOf = (eid, type) => (Number(emp(eid)?.leaveUsesPrior?.[type]) || 0) + S.D.requests.filter(r => r.empId === eid && r.kind === "leave" && r.type === type && ["approved","pending"].includes(r.status)).length;
 function balance(eid, type){
   const t = LT()[type] || {}, e = emp(eid); let used = 0, pend = 0;
   for(const r of S.D.requests){ if(r.empId !== eid || r.kind !== "leave" || r.type !== type) continue;
@@ -216,10 +218,14 @@ const has = v => v !== undefined && v !== null && v !== "";
    (Final review "Confirm appointment" or the profile button) → status Active and the contract's leave quota is added.
    Contracts of the old type "Probation" keep working as before (a separate contract, then a new PKWT / PKWTT). */
 const CT_TYPES = ["Internship","PKWT","PKWTT"];
-const ctDays = t => t === "PKWTT" ? 0 : t === "Internship" || t === "Probation" ? 90 : 365;
+/* SPK: short contract (default 6 months) only for companies marked "Uses SPK contracts" (Settings → Companies); no leave quota — Unpaid only */
+const spkOk = e => !!coOf(e)?.spk;
+const ctTypesFor = (e, cur) => CT_TYPES.concat(spkOk(e) || cur === "SPK" ? ["SPK"] : []);
+const noQuota = t => t === "Internship" || t === "SPK";
+const ctDays = t => t === "PKWTT" ? 0 : t === "SPK" ? 182 : t === "Internship" || t === "Probation" ? 90 : 365;
 const probEndOf = (start, m) => m ? addDays(addMonths(start, m), -1) : null;
 const inProb = e => !!e?.contract?.probEnd && !e.contract.probDone;
-const grantDays = (t, e, ctype) => ctype === "Internship" ? 0 : ctype === "Probation" ? Number(t.probation) || 0 : Number(holCal(e) === "AU" && has(t.au) ? t.au : ctype === "PKWTT" && has(t.pkwtt) ? t.pkwtt : t.renewal) || 0;
+const grantDays = (t, e, ctype) => noQuota(ctype) ? 0 : ctype === "Probation" ? Number(t.probation) || 0 : Number(holCal(e) === "AU" && has(t.au) ? t.au : ctype === "PKWTT" && has(t.pkwtt) ? t.pkwtt : t.renewal) || 0;
 const grantDefaults = (e, ctype) => Object.fromEntries(typesFor(e).filter(([k,t]) => t.track).map(([k,t]) => [k, grantDays(t, e, ctype)]));
 /* at a renewal, what is left of every quota type that isn't carried over (only Annual Leave is, by default) expires */
 const expiring = e => (e?.contracts || []).length ? typesFor(e).filter(([k,t]) => t.track && !t.carry).map(([k,t]) => [k, Math.max(0, balance(e.id, k).avail)]).filter(([, v]) => v > 0) : [];
@@ -425,8 +431,8 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.32.1", SCHEMA = 2;
-const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog"];
+const APP_VERSION = "4.33.0", SCHEMA = 2;
+const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
 const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank","salary"];
@@ -1283,6 +1289,7 @@ function vApply(){
 function leaveTypeHint(k){
   const t = LT()[k]; if(!t) return "";
   const b = balance(S.me, k), parts = [t.track ? `${b.avail} ${t.unit==="calendar"?"calendar":"working"} day(s) available on your profile` : "No quota limit", t.paid ? "paid" : "unpaid"];
+  if(Number(t.maxUses) > 0) parts.push(`used ${usesOf(S.me, k)} of ${t.maxUses} times`);
   if(t.doc) parts.push("supporting document required");
   return parts.join(" · ");
 }
@@ -1299,6 +1306,7 @@ function evalApply(){
     if(f.start < today() && type !== "sick") errs.push("Start date is in the past. Only Sick Leave can be backdated.");
     if(f.end >= f.start && !c.days) errs.push("The selected dates contain no working days.");
     if(kind === "leave"){
+      if(Number(t?.maxUses) > 0 && usesOf(m.id, type) >= Number(t.maxUses)) errs.push(`${t.name} can be taken at most ${t.maxUses} times. You've used it ${usesOf(m.id, type)} time(s).`);
       if(!b.unlimited && c.days > b.avail) errs.push(b.granted ? `Not enough ${t.name} quota: ${b.avail} day(s) available, ${c.days} requested.` : `You have no ${t.name} quota yet. HRD adds quota on your profile or at contract renewal.`);
       if(t?.doc && !f.doc && !(type === "sick" && c.days <= 1)) errs.push(`${t.name} requires a supporting document.`);
       if(f.start.slice(0,4) !== f.end.slice(0,4)) errs.push("Leave can't cross into a new year. Split it into two requests.");
@@ -1721,10 +1729,11 @@ function pLeave(e){
   const types = typesFor(e), log = [...(e.quotaLog||[]), ...cbLog].sort((a,b) => b.date.localeCompare(a.date) || 0), hr = isHR();
   return `<section class="card"><div class="card-h"><span class="tile c1" style="width:38px;height:38px">${ic("chart")}</span><h2>Leave quota</h2>
       ${hr ? `<button class="btn sm pri" type="button" data-act="quota-adj" data-id="${e.id}">${ic("edit")}Adjust quota</button>` : `<span class="tag">Managed by HRD · view only</span>`}</div>
-    <div class="tw"><table class="t rt"><thead><tr><th>Leave type</th><th class="r">Granted</th><th class="r">Used</th><th class="r">Pending</th><th class="r">Available</th>${hr?"<th></th>":""}</tr></thead><tbody>
+    <div class="tw"><table class="t rt"><thead><tr><th>Leave type</th><th class="r">Granted</th><th class="r">Used</th><th class="r">Pending</th><th class="r">Available</th><th class="r">Times used</th>${hr?"<th></th>":""}</tr></thead><tbody>
       ${types.map(([k,t]) => { const b = balance(e.id, k); return `<tr><td class="wide"><b style="font-weight:600">${esc(t.name)}</b>${t.track?"":` <span class="tag">No limit</span>`}</td>
         <td data-l="Granted" class="r num">${t.track?b.granted:"—"}</td><td data-l="Used" class="r num">${b.used}</td><td data-l="Pending" class="r num">${b.pend}</td>
         <td data-l="Available" class="r num"><b style="font-size:1.05rem;${t.track && b.avail<=0?"color:var(--bad)":""}">${t.track?b.avail:"∞"}</b></td>
+        <td data-l="Times used" class="r num">${Number(t.maxUses) > 0 ? `${usesOf(e.id, k)} / ${t.maxUses}${hr ? `<label class="small muted" style="display:block;white-space:nowrap">before HRM <input type="number" min="0" max="20" data-uses="${e.id}:${k}" value="${Number(e.leaveUsesPrior?.[k]) || 0}" style="width:56px;min-height:28px;padding:2px 6px"></label>` : ""}` : `<span class="muted">—</span>`}</td>
         ${hr?`<td class="r">${t.track?`<button class="btn link" type="button" data-act="quota-adj" data-id="${e.id}" data-v="${k}">Adjust</button>`:""}</td>`:""}</tr>`; }).join("")}
     </tbody></table></div></section>
   <div class="grid split"><section class="card"><div class="card-h"><h2>Quota history</h2><span class="tag">${log.length}</span></div>
@@ -2627,7 +2636,7 @@ function paySalariesBody(){
 async function probConfirm(empId, how){
   const e0 = emp(empId); if(!e0 || !isMgmt() || !inProb(e0)) return false;
   const e = clone(e0), at = today(), c = e.contract, same = x => x.start === c.start && x.type === c.type;
-  const g = c.quotaPending && c.type !== "Internship" ? grantEntries(grantDefaults(e, c.type), `${c.type} contract — added after the probation was confirmed`, at) : [];
+  const g = c.quotaPending && !noQuota(c.type) ? grantEntries(grantDefaults(e, c.type), `${c.type} contract — added after the probation was confirmed`, at) : [];
   const done = x => Object.assign(x, {probDone:at, quotaPending:false});
   done(e.contract); e.contracts = (e.contracts || []).map(x => same(x) ? done(Object.assign({}, x)) : x); e.status = "Active";
   e.quotaLog = (e.quotaLog || []).concat(g);
@@ -4192,7 +4201,7 @@ function validateImport(){
     for(const k of ["birthDate","joinDate","cstart","cend"]){ const v = g(r,k); o[k] = v === "" ? "" : parseDateVal(v, true); if(v !== "" && !o[k]) (k === "joinDate" ? o.errors : o.warnings).push(`${TPL.find(c => c[0]===k)[1]} “${v}” isn't a valid date`); }
     for(const k of ["division","office","jobLevel"]){ const v = str(k); if(!v) continue; const c = canon(lists[k], v); if(c) o[k] = c; else if(I.addNew){ o[k] = v; adds[k].add(v); o.warnings.push(`New ${TPL.find(t => t[0]===k)[1].toLowerCase()} “${v}” will be added`); } else o.errors.push(`${TPL.find(t => t[0]===k)[1]} “${v}” isn't in Settings`); }
     const sv = str("status").toLowerCase(); o.status = {probation:"Probation", active:"Active", aktif:"Active", resigned:"Resigned", keluar:"Resigned"}[sv] || ""; if(sv && !o.status) o.warnings.push(`Status “${str("status")}” not recognised`);
-    const cv = str("ctype").toLowerCase(); o.ctype = {probation:"Probation", percobaan:"Probation", pkwt:"PKWT", contract:"PKWT", kontrak:"PKWT", pkwtt:"PKWTT", permanent:"PKWTT", tetap:"PKWTT", internship:"Internship", intern:"Internship", magang:"Internship"}[cv] || ""; if(cv && !o.ctype) o.warnings.push(`Contract type “${str("ctype")}” not recognised`);
+    const cv = str("ctype").toLowerCase(); o.ctype = {probation:"Probation", percobaan:"Probation", pkwt:"PKWT", contract:"PKWT", kontrak:"PKWT", pkwtt:"PKWTT", permanent:"PKWTT", tetap:"PKWTT", internship:"Internship", intern:"Internship", magang:"Internship", spk:"SPK"}[cv] || ""; if(cv && !o.ctype) o.warnings.push(`Contract type “${str("ctype")}” not recognised`);
     const hv = str("hrAdmin").toLowerCase(); o.hrAdmin = hv === "" ? null : /^(y|yes|ya|true|1)$/.test(hv);
     if(o.hrAdmin != null && !realAdmin()){ if(o.hrAdmin) o.warnings.push("HRD access can only be granted by Admin — ignored"); o.hrAdmin = null; }
     if(o.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(o.email)) o.warnings.push("Email looks invalid");
@@ -4629,11 +4638,11 @@ function mEmp(){
     <label class="f"><span>Status</span><select name="status">${["Probation","Active","Resigned"].map(s => `<option ${dv(k,"status",base.status)===s?"selected":""}>${s}</option>`).join("")}</select></label>
     ${dv(k,"status",base.status) === "Resigned" ? `${f("exitDate","Last working day","date")}<label class="f"><span>Exit reason</span><input type="text" name="exitReason" value="${esc(dv(k,"exitReason",base.exitReason||""))}" placeholder="e.g. Resigned, contract ended"></label>` : ""}</div>
     ${isNew ? `<div><h3 style="margin-bottom:10px">First contract</h3><div class="fields">
-      <label class="f"><span>Contract type</span><select name="ctype">${CT_TYPES.map(t => `<option ${ctype===t?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="f"><span>Contract type</span><select name="ctype">${ctTypesFor({companyId:dv(k,"companyId",base.companyId)}, ctype).map(t => `<option ${ctype===t?"selected":""}>${t}</option>`).join("")}</select></label>
       ${probField(k, ctype, "cprob", 3)}
       <label class="f"><span>Start</span><input type="date" name="cstart" value="${esc(cstart)}"></label>
       ${ctype !== "PKWTT" ? `<label class="f"><span>End</span><input type="date" name="cend" value="${esc(dv(k,"cend", cstart ? addDays(cstart, ctDays(ctype)) : ""))}"></label>` : ""}</div></div>
-      ${ctype === "Internship" || cprob ? noQuotaNote(ctype, cprob) : grantFields({gender:dv(k,"gender",base.gender)}, k, ctype)}` : ""}
+      ${noQuota(ctype) || cprob ? noQuotaNote(ctype, cprob) : grantFields({gender:dv(k,"gender",base.gender)}, k, ctype)}` : ""}
     ${S.ui.empErr ? `<ul class="errs"><li>${esc(S.ui.empErr)}</li></ul>` : ""}
   </div><div class="md-f"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">${fromCand?"Hire & create employee":"Save"}</button></div></form>`;
 }
@@ -4650,7 +4659,8 @@ function companiesSection(ro){
           <div class="fields"><label class="f full"><span>Legal name</span><input type="text" data-cfg="companies.${i}.name" value="${esc(co.name)}" ${ro?"disabled":""}></label>
             <label class="f"><span>ID code</span><input type="text" data-cfg="companies.${i}.code" value="${esc(co.code)}" maxlength="5" ${ro || activeE().concat(E()).some(e => e.companyId === co.id && String(e.empNo||"").toUpperCase().startsWith(co.code + "-")) ? "disabled" : ""}><small>Locked once employees use it.</small></label>
             <label class="f"><span>NPWP</span><input type="text" data-cfg="companies.${i}.npwp" value="${esc(co.npwp||"")}" ${ro?"disabled":""}></label>
-            <label class="f full"><span>Address</span><input type="text" data-cfg="companies.${i}.address" value="${esc(co.address||"")}" ${ro?"disabled":""}></label></div></div></div>`; }).join("")}</div>
+            <label class="f full"><span>Address</span><input type="text" data-cfg="companies.${i}.address" value="${esc(co.address||"")}" ${ro?"disabled":""}></label>
+            <label class="chk full"><input type="checkbox" data-cfg="companies.${i}.spk" ${co.spk?"checked":""} ${ro?"disabled":""}><span>Uses SPK contracts <span class="small muted">(contract type SPK, default 6 months, no leave quota — Unpaid Leave only)</span></span></label></div></div></div>`; }).join("")}</div>
     <div class="card-h" style="border-top:1px solid var(--line)"><h2>Employee IDs per PT</h2></div>
     <div class="card-b stack"><p class="muted" style="margin:0">Gives every employee whose ID doesn't match their PT a new one (${cos.map(c => `${esc(c.code)}-0001`).join(", ")} …), numbered by join date. The old ID is kept as “earlier ID”, so searches, Excel imports and account connecting still find the person. Each employee gets a notification with the new ID — <b>they type the new ID for PIN attendance on the tablet</b>.</p>
       ${plan.noCo.length ? `<div class="note warn">${ic("alert")}<div><b>${plan.noCo.length} employee${plan.noCo.length === 1 ? " has" : "s have"} no PT yet</b> — set it on their profile (or with the Company (PT) column in the Excel import) first: ${plan.noCo.slice(0, 12).map(e => `<button class="btn link" type="button" data-act="open-emp" data-id="${e.id}">${esc(e.name)}</button>`).join(", ")}${plan.noCo.length > 12 ? " …" : ""}</div></div>` : ""}
@@ -4894,7 +4904,7 @@ async function saveEmp(){
     const cprob = ctype === "PKWT" ? Number(dv(k,"cprob",3)) || 0 : 0;
     const c = {type:ctype, no:(dv(k,"cno","")||"").trim(), start:cstart, end:cend}; if(cprob){ c.prob = cprob; c.probEnd = probEndOf(cstart, cprob); c.quotaPending = true; e.status = "Probation"; } else if(e.status === "Probation") e.status = "Active";   // the status follows the contract
     e.contract = c; e.contracts = [c];
-    e.quotaLog = ctype === "Internship" || cprob ? [] : grantEntries(readGrants(e, k, ctype), `${ctype} contract — initial quota`, cstart);
+    e.quotaLog = noQuota(ctype) || cprob ? [] : grantEntries(readGrants(e, k, ctype), `${ctype} contract — initial quota`, cstart);
     e.notes = [{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`${fromCand ? `Hired through recruitment (${fromCand.source}).` : "Employee record created."} ${ctype} contract ${c.start ? "from "+fmt(c.start) : ""}${c.end ? " to "+fmt(c.end) : ""}.`}];
   }
   S.ui.empErr = ""; S.modal = null; delete S.drafts[k];
@@ -4947,7 +4957,7 @@ function mContract(){
   const e = emp(S.modal.id), k = "ct-"+e.id, type = dv(k,"type","PKWT"), start = dv(k,"start", e.contract?.end ? addDays(e.contract.end,1) : today());
   const prob = type === "PKWT" ? Number(dv(k,"prob", (e.contracts || []).length ? 0 : 3)) || 0 : 0;
   return `<form data-draft="${k}" data-submit="contract" novalidate><div class="md-h"><span class="tile c2">${ic("doc")}</span><h2>New contract · ${esc(e.name)}</h2><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
-  <div class="md-b"><div class="fields"><label class="f"><span>Contract type</span><select name="type" data-rerender="1">${CT_TYPES.map(t => `<option ${type===t?"selected":""}>${t}</option>`).join("")}</select></label>
+  <div class="md-b"><div class="fields"><label class="f"><span>Contract type</span><select name="type" data-rerender="1">${ctTypesFor(e, type).map(t => `<option ${type===t?"selected":""}>${t}</option>`).join("")}</select></label>
     ${probField(k, type, "prob", (e.contracts || []).length ? 0 : 3)}
     <label class="f"><span>Start</span><input type="date" name="start" value="${esc(start)}"></label>
     ${type !== "PKWTT" ? `<label class="f"><span>End</span><input type="date" name="end" value="${esc(dv(k,"end", addDays(start, ctDays(type))))}"></label>` : ""}</div>
@@ -4955,7 +4965,7 @@ function mContract(){
     ${seeSalary() ? (() => { const cur = salaryAt(e.id, today()); return `<div class="fields"><label class="f"><span>Basic salary (Rp)</span><input type="text" inputmode="numeric" name="salBasic" placeholder="e.g. 4500000" value="${esc(dv(k,"salBasic", cur?.basic ?? ""))}"><small>Confidential — only HRD, Finance and the GM see it. Year 1 of this contract; later years come from the salary review.</small></label>
       <label class="f"><span>Transport + phone (Rp)</span><input type="text" inputmode="numeric" name="salTransport" placeholder="e.g. 500000" value="${esc(dv(k,"salTransport", cur?.transport ?? ""))}"></label></div>`; })() : ""}
     <label class="chk"><input type="checkbox" name="status" ${dv(k,"status",true)?"checked":""}><span>Set employee status to ${prob ? "Probation" : "Active"}</span></label>
-    ${type === "Internship" || prob ? noQuotaNote(type, prob) : grantFields(e, k, type)}
+    ${noQuota(type) || prob ? noQuotaNote(type, prob) : grantFields(e, k, type)}
     ${dv(k,"grant",true) && (e.contracts || []).length ? (() => { const exp = expiring(e), carry = typesFor(e).filter(([x,t]) => t.track && t.carry).map(([x,t]) => [t.name, balance(e.id, x).avail]).filter(([, v]) => v > 0);
       return carry.length || exp.length ? `<div class="note">${ic("info")}<div>${carry.length ? `<b>Carried over:</b> ${carry.map(([n, v]) => `${esc(n)} ${v} day${v === 1 ? "" : "s"} left stay${v === 1 ? "s" : ""} and the new quota is added on top.`).join(" ")}` : ""}${exp.length ? `${carry.length ? "<br>" : ""}<b>Expire with this renewal:</b> ${exp.map(([x, v]) => `${esc(LT()[x].name)} ${v} day${v === 1 ? "" : "s"}`).join(", ")} (not carried over).` : ""}</div></div>` : ""; })() : ""}</div>
   <div class="md-f"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Save contract</button></div></form>`;
@@ -4967,7 +4977,7 @@ function probField(k, type, name, def){
   return `<label class="f"><span>Probation period</span><select name="${name}" data-rerender="1">${opts.map(n => `<option value="${n}" ${m === n ? "selected" : ""}>${n ? `${n} month${n > 1 ? "s" : ""}` : `No probation`}</option>`).join("")}</select>
     <small>${m ? "The contract still counts from its start date. Unpaid Leave only until HR confirms the probation; then the leave quota is added." : "Starts directly as Active."}</small></label>`;
 }
-const noQuotaNote = (type, prob) => type === "Internship" ? `<div class="note">${ic("info")}<div>Interns get no leave quota — Unpaid Leave only.</div></div>`
+const noQuotaNote = (type, prob) => noQuota(type) ? `<div class="note">${ic("info")}<div>${type === "SPK" ? "SPK contracts get" : "Interns get"} no leave quota — Unpaid Leave only.</div></div>`
   : prob ? `<div class="note">${ic("info")}<div>No leave quota during the probation (Unpaid Leave only). The quota for this ${esc(type)} contract is added automatically when HR confirms the probation.</div></div>` : "";
 function grantFields(e, k, ctype){
   const def = grantDefaults(e, ctype), on = dv(k,"grant",true);
@@ -4988,7 +4998,7 @@ async function saveContract(){
   const x0 = exp.map(([t, v]) => ({id:uid("g"), date:at, type:t, delta:-v, reason:`Unused ${LT()[t].name} expired at contract renewal (not carried over)`, by:S.me}));
   e.contract = c; e.contracts = (e.contracts||[]).concat([c]); if(dv(k,"status",true)) e.status = type === "Probation" || prob ? "Probation" : "Active";
   e.quotaLog = (e.quotaLog||[]).concat(x0);
-  const g = type === "Internship" || prob ? [] : grantEntries(readGrants(e, k, type), `${type} contract — added on ${e.contracts.length > 1 ? "renewal" : "new contract"}`, c.start <= today() ? today() : c.start);
+  const g = noQuota(type) || prob ? [] : grantEntries(readGrants(e, k, type), `${type} contract — added on ${e.contracts.length > 1 ? "renewal" : "new contract"}`, c.start <= today() ? today() : c.start);
   e.quotaLog = (e.quotaLog||[]).concat(g);
   e.notes = (e.notes||[]).concat([{id:uid("n"), date:today(), kind:"Contract", by:S.me, text:`New ${type} contract: ${fmt(c.start)}${c.end?" – "+fmt(c.end):" (permanent)"}${prob ? `, probation ${prob} month(s) until ${fmt(c.probEnd)}` : ""}.${g.length ? " Leave quota added: " + g.map(x => `${LT()[x.type].name} +${x.delta}`).join(", ") + "." : ""}${x0.length ? " Expired (not carried over): " + x0.map(x => `${LT()[x.type].name} ${x.delta}`).join(", ") + "." : ""}`}]);
   S.modal = null; delete S.drafts[k];
@@ -5074,13 +5084,14 @@ function vSettings(){
   } else if(tab === "types"){
     body = `<div class="card-b"><p class="muted">Leave quota lives on each employee's profile. HRD sets how many days are added automatically when a contract is created or renewed: per PKWT contract, for a PKWTT contract if that is different (e.g. maternity 3 months), for staff on the Australian public-holiday calendar if different (e.g. annual 16), and for probation. At a renewal the unused days of a type are <b>carried over</b> only if “Carry over” is ticked (Annual Leave); the other types start fresh. Types without “Limit by quota” have no balance, e.g. Unpaid Leave. Changes save when you leave a field.</p>
       <p class="small muted" style="margin-top:6px">HRD sets the quota columns. Admin sets the leave type structure (name, quota limit, counting, paid, document, eligibility, active).</p></div>
-    <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Limit by quota</th><th>Added per contract (PKWT)</th><th>PKWTT, if different</th><th>AU holidays, if different</th><th>Added on probation</th><th>Carry over at renewal</th><th>Counted in</th><th>Paid</th><th>Document</th><th>For</th><th>Active</th></tr></thead><tbody>${Object.entries(LT()).map(([k,t]) => `<tr>
+    <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Limit by quota</th><th>Added per contract (PKWT)</th><th>PKWTT, if different</th><th>AU holidays, if different</th><th>Added on probation</th><th>Max times (lifetime)</th><th>Carry over at renewal</th><th>Counted in</th><th>Paid</th><th>Document</th><th>For</th><th>Active</th></tr></thead><tbody>${Object.entries(LT()).map(([k,t]) => `<tr>
       <td><input type="text" data-cfg="leaveTypes.${k}.name" value="${esc(t.name)}" ${roS?"disabled":""} style="min-width:170px"></td>
       <td><input type="checkbox" data-cfg="leaveTypes.${k}.track" ${t.track?"checked":""} ${roS?"disabled":""} aria-label="Limit by quota"></td>
       <td><input type="number" min="0" max="365" data-cfg="leaveTypes.${k}.renewal" value="${Number(t.renewal)||0}" ${roQ||!t.track?"disabled":""} style="width:84px" aria-label="Days added on renewal"></td>
       <td><input type="number" min="0" max="365" data-cfg="leaveTypes.${k}.pkwtt" value="${has(t.pkwtt) ? Number(t.pkwtt) : ""}" placeholder="same" ${roQ||!t.track?"disabled":""} style="width:84px" aria-label="Days added for a permanent (PKWTT) contract"></td>
       <td><input type="number" min="0" max="365" data-cfg="leaveTypes.${k}.au" value="${has(t.au) ? Number(t.au) : ""}" placeholder="same" ${roQ||!t.track?"disabled":""} style="width:84px" aria-label="Days added for staff on the Australian public-holiday calendar"></td>
       <td><input type="number" min="0" max="365" data-cfg="leaveTypes.${k}.probation" value="${Number(t.probation)||0}" ${roQ||!t.track?"disabled":""} style="width:84px" aria-label="Days added on probation"></td>
+      <td><input type="number" min="0" max="20" data-cfg="leaveTypes.${k}.maxUses" value="${Number(t.maxUses)||""}" placeholder="no limit" ${roQ?"disabled":""} style="width:84px" aria-label="Maximum times this leave can be taken (lifetime)"></td>
       <td><input type="checkbox" data-cfg="leaveTypes.${k}.carry" ${t.carry?"checked":""} ${roQ||!t.track?"disabled":""} aria-label="Carry the unused days over at renewal"></td>
       <td><select data-cfg="leaveTypes.${k}.unit" ${roS?"disabled":""}><option value="work" ${t.unit==="work"?"selected":""}>Working days</option><option value="calendar" ${t.unit==="calendar"?"selected":""}>Calendar days</option></select></td>
       <td><input type="checkbox" data-cfg="leaveTypes.${k}.paid" ${t.paid?"checked":""} ${roS?"disabled":""} aria-label="Paid"></td>
@@ -6099,6 +6110,8 @@ document.addEventListener("change", async ev => {
   if(t.classList.contains("flow-add") && t.value){ const g = t.dataset.g || "staff", key = FLOW_GROUPS.find(x => x[0] === g)[2]; await setCfg(key + "." + t.dataset.k, (flowsOf(g)[t.dataset.k] || []).concat([t.value])); return; }
   if(t.dataset.machf){ const [id, f] = t.dataset.machf.split("|"); if(!["fmt","office"].includes(f)) return; return setCfg("machines", MACHINES().map(m => m.id === id ? Object.assign({}, m, {[f]:t.value}) : m)); }
   if(t.dataset.holmode !== undefined){ const hs = clone(cfg().holidays || []), h = hs[Number(t.dataset.holmode)]; if(h && CB_MODES[t.value]){ h.mode = t.value; await setCfg("holidays", hs); } return; }
+  if(t.dataset.uses && isHR()){ const [eid, lt] = t.dataset.uses.split(":"), e = clone(emp(eid)); if(!e) return; const n = Math.max(0, Math.min(20, Math.round(Number(t.value) || 0)));
+    e.leaveUsesPrior = Object.assign({}, e.leaveUsesPrior || {}, {[lt]:n}); await run(() => store.put("employees", e), `${LT()[lt]?.name}: ${n} time(s) before the HRM saved.`); return; }
   if(t.dataset.cfg){ const val = t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" && t.placeholder ? "" : Number(t.value||0)) : t.value; await setCfg(t.dataset.cfg, val); if(/^hrd(Approver|Backup)$/.test(t.dataset.cfg) && canCfg(t.dataset.cfg)) await reassignHrdSteps(); return; }
   const f = syncDraft(t); if(!f) return;
   const dk = f.dataset.draft;

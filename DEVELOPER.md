@@ -167,3 +167,8 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 - `probConfirm(empId)`: status Active, `probDone`, the contract's leave quota added (`grantDefaults(e, type)`). Runs when HR signs off a Final probation review with "Confirm appointment" / "Pass…", or from the profile button "Confirm probation passed". "Extend" with a new date moves `probEnd`.
 - Reminders / Needs attention show the probation end; headcount counts people in probation once.
 - Legal note: PP 35/2021 Pasal 12 — a probation in a PKWT is void and counts as service. The HRM keeps the contract dates from the PKWT start; the company decides how it uses the evaluation period.
+
+### v4.33.0 — SPK contracts, new leave entitlements, lifetime limits
+- Contract type **SPK** (`ctTypesFor`): only for companies with `companies[].spk = true` (Settings → Companies, set for PT BR). Default 182 days, no leave quota (`noQuota`: Internship, SPK), no probation / salary review (only the renewal review).
+- Entitlements (config.leaveTypes, PKWT = renewal / PKWTT = pkwtt): Annual 12 / 20 (AU calendar 16, carried over), Sick 5 / 6, Maternity 30 / 90 calendar days, Paternity 0 / 7 working days, Marriage 0 / 3, Bereavement 0 / 3 (PKWT staff use Annual Leave). Non-annual quotas expire at renewal.
+- `leaveTypes.*.maxUses` (Maternity, Paternity = 3): `usesOf(eid, type)` = approved + pending requests + `employee.leaveUsesPrior[type]` (private field; HR sets "before HRM" on the profile Leave tab). The 4th request is refused in `evalApply`.
