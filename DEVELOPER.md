@@ -201,3 +201,9 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 - `gmApprover(e, notBy)`: picks a General Manager other than the HRD person who checked / recommended (both GMs also have HRD access); the same person can't do both steps when another GM exists (salary review, overtime).
 - Nobody decides on their own salary review (HR and GM steps).
 - Overtime approved after a line's payroll cut-off: the line moves to the next open payroll month (`pm`, old month kept in `pmMoved`).
+
+### v4.38.0 — locked requests, own salary, confidential Retain vs Replace (migration 0019)
+- **requests** (leave / WFH): read by everyone; insert only your own `pending` request at step 0; update by the employee (own pending → pending / cancelled), the current step's approver (only the last step's approver may set `approved`) or HR; delete HR only. `backend.js` writes requests / overtime / salary / apprr with update-then-insert (an upsert would check changed rows against the insert rule).
+- **salary**: nobody (HRD, GM) writes their own salary docs.
+- **apprr/<appraisal id>**: the Retain vs Replace content (`rrv`, `rrRole`, `rrPct`, `rrBand`, `rrT2`) — reviewer, supervisors up the line, HRD, GM; never the employee. The appraisal keeps only status, decision and session; the employee sees a confidential note (`rrHidden`). `rrSrc(a)` reads the content (falls back to old drafts that had it on the appraisal).
+- **Salary upload** (Payroll → Salaries, HRD): template + upload (Employee ID, Basic Salary, Transport + Phone, Effective from); own row skipped.

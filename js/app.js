@@ -99,7 +99,7 @@ const DEFAULT_CONFIG = {
 /* ================= state ================= */
 const S = {
   mode:"loading", db:null, mcp:undefined, D:{employees:[],requests:[],candidates:[],positions:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[]},
-  R:{employees:[],private:[],personal:[],personalfiles:[],bpjs:[],bank:[],salary:[],overtime:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
+  R:{employees:[],private:[],personal:[],personalfiles:[],bpjs:[],bank:[],salary:[],overtime:[],apprr:[],requests:[],candidates:[],tasks:[],reviews:[],reminders:[],notifs:[],announcements:[],attendance:[],attImports:[],backups:[],dec:[],links:[],rd:[],ph:[],sub:[],payslips:[],payruns:[],appraisals:[],kiosks:[],facestat:[],ivfb:[],roster:[],ingest:null,sync:null},
   pv:{}, P:{}, prof:{}, profAsk:new Set(), errors:[], mySubs:[], uid:null, who:null, user:null, canEdit:false, canWrite:null, isOwner:false, realEmpId:null, preview:null, loadedAll:false, offline:false,
   config:clone(DEFAULT_CONFIG), me:null, view:"dashboard", prm:{}, pop:null, modal:null, drafts:{}, ui:{}, loaded:{}, q:""
 };
@@ -438,11 +438,11 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.37.1", SCHEMA = 2;
+const APP_VERSION = "4.38.0", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
-const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime"];
+const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
-const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank","salary","overtime"];
+const BACKUP_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","counters","appraisals","ivfb","roster","personal","personalfiles","bpjs","bank","salary","overtime","apprr"];
 const DB_RULES = [
   {path:"", read:"interact", write:"admin"},
   {path:"requests", read:"interact", write:"interact"},
@@ -2069,7 +2069,8 @@ function apStepper(a){
   return `<ol class="ap-steps">${labels.map((l, k) => `<li class="${a.status === "cancelled" ? "" : k < i ? "done" : k === i ? "now" : ""}"><span>${k < i ? ic("check") : k + 1}</span>${l}</li>`).join("")}</ol>`;
 }
 function apRow(a, opt = {}){
-  const sc = a.rrPct != null ? `<b>${a.rrPct}%</b> <span class="small muted">${esc(a.rrBand || "")}${a.rrT2 != null ? ` · T2 ${a.rrT2}/100` : ""}</span>` : a.overall ? `<b>${Number(a.overall).toFixed(2)}</b> <span class="small muted">${esc(a.band || "")}</span>` : `<span class="muted">—</span>`;
+  const R = apRR(a) ? rrSrc(a) : null;
+  const sc = R?.rrPct != null ? `<b>${R.rrPct}%</b> <span class="small muted">${esc(R.rrBand || "")}${R.rrT2 != null ? ` · T2 ${R.rrT2}/100` : ""}</span>` : a.overall ? `<b>${Number(a.overall).toFixed(2)}</b> <span class="small muted">${esc(a.band || "")}</span>` : `<span class="muted">—</span>`;
   return `<tr class="click" data-act="ap-open" data-id="${esc(a.id)}">${opt.emp !== false ? `<td class="wide">${who(a.empId, emp(a.empId)?.position || "")}</td>` : ""}
     <td data-l="Review"><b style="font-weight:600">${esc(apTitle(a))}</b>${a.kind !== "probation" ? `<span class="small muted" style="display:block">${esc(a.cycle || "")}</span>` : ""}</td>
     <td data-l="Due" class="nw">${fmt(a.due)}</td>${opt.reviewer !== false ? `<td data-l="Reviewer">${a.reviewerId ? esc(nm(a.reviewerId)) : `<span class="pill p-rejected">No reviewer</span>`}</td>` : ""}
@@ -2180,6 +2181,10 @@ const RR_ROLE = {
     ["Meta ads", [["Paid lead","n"],["Lead conversion to 1st stage","n"],["Lead conversion to 2nd stage (if any)","n"],["MQL from Meta ads","n"],["Meta ads cost","n"],["Revenue from ads","n"],["ROI","r"]]]]}};
 const RR_KINDS = ["midterm","monitor","renewal"];
 const apRR = a => !!a && RR_KINDS.includes(a.kind) && !(a.scores && Object.keys(a.scores).length && !a.rrv);
+/* 4.38: the report content lives in apprr/<appraisal id> — reviewer, supervisors up the line, HRD and the GM only (0019) */
+const rrDocOf = id => (S.R.apprr || []).find(x => x.id === id) || null;
+const rrSrc = a => a?._rr || rrDocOf(a?.id) || (a?.rrv ? {rrv:a.rrv, rrRole:a.rrRole, rrPct:a.rrPct, rrBand:a.rrBand, rrT2:a.rrT2} : null);
+const rrHidden = a => a.empId === (S.realEmpId || S.me) && !isHR() && !isGMe();
 const rrKey = s => String(s || "").replace(/[^A-Za-z0-9]+/g, "_");
 const rrPurpose = a => a.kind === "renewal" ? "Contract renewal" : a.kind === "monitor" ? "Salary review — monitoring follow-up" : "Salary increase";
 function rrMonths(a){
@@ -2202,8 +2207,8 @@ function rrProd(a){
     return {ym, data:x.hasData, sick:lv.sick || 0, leave:lv.total || 0, unpaid:lv.unpaid || 0, wfh:x.wfh || 0, untaken:x.untaken || 0, work:x.mins || 0, ot:x.ot || 0, excess, total:Math.max(0, (x.mins || 0) + (x.untaken || 0) - excess)}; });
 }
 const rrDefaultRoles = e => { const m = (cfg().rrMap || {})[rrKey(divOf(e))] || {}; return Object.keys(RR_ROLE).filter(t => m[t]); };
-const rrRoles = (a, k) => Object.keys(RR_ROLE).filter(t => { const d = (a.rrRole || rrDefaultRoles(emp(a.empId) || {})).includes(t); return k ? !!dv(k, "rr:" + t, d) : d; });
-const rrVal = (a, k, key) => k ? dv(k, "rv:" + key, a.rrv?.[key] ?? "") : (a.rrv?.[key] ?? "");
+const rrRoles = (a, k) => Object.keys(RR_ROLE).filter(t => { const d = (rrSrc(a)?.rrRole || rrDefaultRoles(emp(a.empId) || {})).includes(t); return k ? !!dv(k, "rr:" + t, d) : d; });
+const rrVal = (a, k, key) => { const v0 = rrSrc(a)?.rrv?.[key] ?? ""; return k ? dv(k, "rv:" + key, v0) : v0; };
 function rrCalc(a, k){
   const v = key => rrVal(a, k, key);
   const t1 = RR_T1.flatMap(([, , it]) => it.map(([id]) => Number(v("t1:" + id)) || 0)), t1n = t1.filter(Boolean).length, t1s = t1.reduce((s, n) => s + n, 0);
@@ -2220,7 +2225,7 @@ function rrSummary(a, k){
 const rrSum = (vals, type) => { const n = vals.map(x => Number(String(x).replace(",", "."))).filter(x => !isNaN(x) && String(x) !== ""); if(!n.length) return ""; const s = n.reduce((p, q) => p + q, 0); return type === "r" ? Math.round(s / n.length * 100) / 100 : Math.round(s * 100) / 100; };
 /* recommendation, renewal length and the 1:1 session (end of every Retain vs Replace review) */
 function rrSession(a, k, ro){
-  const v = (n, d) => dv(k, n, a[n] ?? d), dec = AP_DECISIONS[apKey(a)] || [], leave = a.kind === "renewal" && dv(k, "rv:intent", a.rrv?.intent || "") === "leave";
+  const v = (n, d) => dv(k, n, a[n] ?? d), dec = AP_DECISIONS[apKey(a)] || [], leave = a.kind === "renewal" && dv(k, "rv:intent", rrSrc(a)?.rrv?.intent || "") === "leave";
   const d0 = leave ? "Do not renew — employee doesn't want to continue" : "";
   return `<div class="fields"><label class="f"><span>Recommendation</span><select name="decision" ${ro}><option value="">— choose —</option>${dec.map(d => `<option ${v("decision", d0) === d ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></label>
       ${a.kind === "renewal" && !leave ? `<label class="f"><span>Renewal length</span><select name="renewMonths" ${ro}>${["","6","12","24"].map(m => `<option value="${m}" ${String(v("renewMonths", "")) === m ? "selected" : ""}>${m ? m + " months" : "—"}</option>`).join("")}</select></label>` : ""}
@@ -2228,8 +2233,9 @@ function rrSession(a, k, ro){
     <label class="f"><span>Session notes</span><textarea name="sessionNotes" ${ro} placeholder="What was discussed and agreed in the meeting">${esc(v("sessionNotes", ""))}</textarea></label>`;
 }
 function apRRForm(a, k, ro){
+  if(rrHidden(a)) return `<div class="note">${ic("shield")}<div><b>${esc(rrPurpose(a))} review</b> — the Retain vs Replace report is confidential: only your supervisor, HRD and the General Manager see it. Your supervisor goes through the outcome with you in the session.</div></div>${a.sessionDate ? `<div class="kv ap-kv"><div><span>Session</span>${fmt(a.sessionDate)}</div>${a.sessionNotes ? `<div style="grid-column:1/-1"><span>Session notes</span>${esc(a.sessionNotes)}</div>` : ""}</div>` : ""}`;
   const e = emp(a.empId) || {}, months = rrMonths(a), v = key => rrVal(a, k, key), c = rrCalc(a, k);
-  const intent = a.kind === "renewal" ? dv(k, "rv:intent", a.rrv?.intent || "") : "continue";
+  const intent = a.kind === "renewal" ? dv(k, "rv:intent", rrSrc(a)?.rrv?.intent || "") : "continue";
   const radios = (key, n) => `<div class="score" role="radiogroup">${Array.from({length:n}, (_, i) => i + 1).map(s => `<label title="${n === 5 ? RR_T2_SCALE[5 - s][1] : s}"><input type="radio" name="rv:${key}" value="${s}" ${Number(v(key)) === s ? "checked" : ""} ${ro}><span>${s}</span></label>`).join("")}</div>`;
   const cell = (key, type) => type === "yn" ? `<select name="rv:${key}" ${ro}><option value=""></option>${["Y","N"].map(o => `<option ${v(key) === o ? "selected" : ""}>${o}</option>`).join("")}</select>`
     : `<input type="text" ${type === "t" ? "" : `inputmode="decimal"`} name="rv:${key}" value="${esc(v(key))}" ${ro} style="min-width:${type === "t" ? 120 : 70}px">`;
@@ -2264,26 +2270,30 @@ function apRRForm(a, k, ro){
     ${rrSession(a, k, ro)}`;
 }
 function rrCollect(a, k, x){
-  const rv = Object.assign({}, a.rrv || {});
+  const rv = Object.assign({}, rrSrc(a)?.rrv || {});
   for(const [n, val] of Object.entries(S.drafts[k] || {})) if(n.startsWith("rv:")) rv[n.slice(3)] = typeof val === "string" ? val.slice(0, 2000) : val;
-  x.rrv = rv; x.rrRole = rrRoles(a, k);
-  const c = rrCalc(x); x.rrPct = c.t1pct; x.rrBand = c.band ? c.band[0] : ""; x.rrT2 = c.t2all ? c.t2 : null;
-  x.overall = null; x.band = c.band ? `${c.t1pct}% · ${c.band[0]}` : "";
+  const rr = {id:a.id, apId:a.id, empId:a.empId, reviewerId:a.reviewerId, kind:a.kind, rrv:rv, rrRole:rrRoles(a, k), updatedAt:new Date().toISOString(), updatedBy:S.realEmpId || S.me};
+  const c = rrCalc({rrv:rv}); rr.rrPct = c.t1pct; rr.rrBand = c.band ? c.band[0] : ""; rr.rrT2 = c.t2all ? c.t2 : null;
+  for(const f of ["rrv","rrRole","rrPct","rrBand","rrT2"]) delete x[f];   // never on the appraisal (the employee reads it)
+  x._rr = rr; x.overall = null; x.band = "";
 }
 function rrMissing(a, x){
-  if(a.kind === "renewal" && !x.rrv?.intent) return "Record whether the employee wants to continue the contract.";
-  if(a.kind === "renewal" && x.rrv.intent === "leave") return null;
-  const c = rrCalc(x);
+  const r = x._rr || {rrv:{}, rrRole:[]};
+  if(a.kind === "renewal" && !r.rrv?.intent) return "Record whether the employee wants to continue the contract.";
+  if(a.kind === "renewal" && r.rrv.intent === "leave") return null;
+  const c = rrCalc(r);
   if(!c.t1all) return "Score every item of the T1 scorecard (1–4).";
   if(!c.t2all) return "Score every item of the T2 behaviour evaluation (1–5).";
-  if(!x.rrv.prog) return "Choose the overall progress.";
-  if(a.kind === "monitor" && !String(x.rrv.final || "").trim()) return "Write the performance summary for the monitoring period.";
-  if(!x.rrRole.length) return "Choose the role report (T4–T7) for this employee.";
-  for(const t of x.rrRole) if(!/https?:\/\/\S+/i.test(String(x.rrv[t + ":links"] || ""))) return `Add at least one evidence link for the ${RR_ROLE[t].name}.`;
+  if(!r.rrv.prog) return "Choose the overall progress.";
+  if(a.kind === "monitor" && !String(r.rrv.final || "").trim()) return "Write the performance summary for the monitoring period.";
+  if(!r.rrRole.length) return "Choose the role report (T4–T7) for this employee.";
+  for(const t of r.rrRole) if(!/https?:\/\/\S+/i.test(String(r.rrv[t + ":links"] || ""))) return `Add at least one evidence link for the ${RR_ROLE[t].name}.`;
   return null;
 }
 /* PDF part of a Retain vs Replace review (inside apPdf) */
 function rrPdf(a, P){
+  if(rrHidden(a) || !rrSrc(a)){ P.para("Retain vs Replace report", "Confidential — shown only to the supervisor, HRD and the General Manager."); return; }
+  a = Object.assign({}, a, {rrv:rrSrc(a).rrv, rrRole:rrSrc(a).rrRole});
   const {head, para, T} = P, tbl = o => P.tbl(Object.assign({footStyles:{fillColor:[241, 243, 248], textColor:[33, 37, 52], fontStyle:"bold"}}, o)), v = key => a.rrv?.[key] ?? "", nf = x => { const n = Number(String(x).replace(",", ".")); return String(x).trim() !== "" && !isNaN(n) && Math.abs(n) >= 1000 ? n.toLocaleString("id-ID") : String(x ?? ""); }, c = rrCalc(a), months = rrMonths(a);
   if(a.kind === "renewal") para("Renewal session", v("intent") === "leave" ? "The employee doesn't want to continue the contract — offboarding to be prepared." : "The employee wants to continue the contract.");
   if(a.kind === "renewal" && v("intent") === "leave") return;
@@ -2767,7 +2777,7 @@ function apCollect(a){
   const k = "ap-" + a.id, g = (n, d) => dv(k, n, a[n] ?? d), pick = S.drafts[k]?.tplId, x = clone(a), items = apItems(a, pick);
   if(apV2(a)) return apCollect2(a, k, pick, x);
   if(apRR(a)){ rrCollect(a, k, x);
-    x.decision = g("decision", a.kind === "renewal" && x.rrv.intent === "leave" ? "Do not renew — employee doesn't want to continue" : ""); x.sessionDate = g("sessionDate", ""); x.sessionNotes = String(g("sessionNotes", "")).trim().slice(0, 3000);
+    x.decision = g("decision", a.kind === "renewal" && x._rr.rrv.intent === "leave" ? "Do not renew — employee doesn't want to continue" : ""); x.sessionDate = g("sessionDate", ""); x.sessionNotes = String(g("sessionNotes", "")).trim().slice(0, 3000);
     if(a.kind === "renewal") x.renewMonths = g("renewMonths", "") ? Number(g("renewMonths", "")) : null;
     x.updatedAt = new Date().toISOString(); x.history = (a.history || []).slice(-50); return x; }
   if(!(a.kind === "probation" && a.stage === "initial")){ const t = pick !== undefined || !a.items ? apTplOf(a, pick) : null; if(t){ x.tplId = pick !== undefined ? pick : (a.tplId || ""); x.tplName = t.name; } x.items = clone(items); }
@@ -2795,13 +2805,15 @@ async function apSave(id, share){
     x.status = "shared"; x.sharedAt = now; x.history.push({at:now, by, action:"shared in session", note:`Session ${x.sessionDate}${x.decision ? " · " + x.decision : ""}`});
   } else { if(x.status === "scheduled"){ x.status = "draft"; x.history.push({at:now, by, action:"started", note:""}); } }
   S.ui.apErr = "";
+  const rr = x._rr; delete x._rr;
   const ok = await run(async () => {
+    if(rr) await store.put("apprr", rr);
     await store.put("appraisals", x);
     if(share){
       await notify(a.empId, `Your ${apTitle(a).toLowerCase()} is ready`, `Shared by ${nm(by)} after your session · please acknowledge it`, "reviews", a.id, "appraisal_shared",
         {heading:`Your ${apTitle(a)} was shared with you`, intro:`${nm(by)} went through your review with you on ${fmt(x.sessionDate)}. Please open it in the HRM and confirm you received it — you can add your own comment.`, rows:[["Review", apTitle(a)], ["Session", fmt(x.sessionDate)]], tone:"info", cta:{label:"Open my review", go:"reviews", ref:a.id}});
       for(const h of activeE().filter(z => z.role === "hrd" && z.id !== by)) await notify(h.id, `Review shared: ${nm(a.empId)}`, `${apTitle(a)} · ${x.decision} · waiting sign-off`, "reviews", a.id, "appraisal_ack");
-      if(a.kind === "renewal" && x.rrv?.intent === "leave"){ const hd = hrdApprover(emp(a.empId)); if(hd) await notify(hd.id, `Prepare offboarding: ${nm(a.empId)}`, `Doesn't want to continue after ${fmt(emp(a.empId)?.contract?.end)} — handover, exit checklist, final pay`, "reviews", a.id, "appraisal_ack",
+      if(a.kind === "renewal" && rr?.rrv?.intent === "leave"){ const hd = hrdApprover(emp(a.empId)); if(hd) await notify(hd.id, `Prepare offboarding: ${nm(a.empId)}`, `Doesn't want to continue after ${fmt(emp(a.empId)?.contract?.end)} — handover, exit checklist, final pay`, "reviews", a.id, "appraisal_ack",
         {heading:`${nm(a.empId)} doesn't want to continue the contract`, intro:`In the contract renewal session, ${nm(a.empId)} said they don't want to continue after the contract ends. Please prepare the offboarding: handover, exit checklist, return of company items and final pay.`, rows:[["Employee", nm(a.empId)], ["Contract ends", fmt(emp(a.empId)?.contract?.end)], ["Recorded by", nm(by)]], tone:"warn", cta:{label:"Open the review", go:"reviews", ref:a.id}}); }
       audit("review_shared", nm(a.empId), apTitle(a));
     }
@@ -2881,7 +2893,7 @@ function apSalBlock(a, k){
     const f = apSalForm(a, k), opt = (v, l, h) => `<label class="chk"><input type="radio" name="salDec" value="${v}" data-rerender="1" ${f.dec === v ? "checked" : ""}><span><b>${l}</b><br><span class="small muted">${h}</span></span></label>`;
     return `<div class="card" style="border-color:var(--warn,#b26205)"><div class="card-b stack"><b>HRD · salary decision <span class="tag">confidential</span></b>
       ${a.status === "shared" ? `<p class="small muted" style="margin:0">${esc(first(a.empId))} hasn't acknowledged yet (shared ${fmt((a.sharedAt || "").slice(0, 10))}). You can still decide.</p>` : ""}
-      <p class="small muted" style="margin:0">Supervisor's recommendation: <b>${esc(a.decision || "—")}</b>${a.rrPct != null ? ` · scorecard ${a.rrPct}% (${esc(a.rrBand)})${a.rrT2 != null ? ` · behaviour ${a.rrT2}/100` : ""}` : a.overall ? ` · score ${Number(a.overall).toFixed(2)} (${esc(a.band || "")})` : ""}. Amounts are seen only by HRD, Finance and the General Manager.</p>
+      <p class="small muted" style="margin:0">Supervisor's recommendation: <b>${esc(a.decision || "—")}</b>${rrSrc(a)?.rrPct != null ? ` · scorecard ${rrSrc(a).rrPct}% (${esc(rrSrc(a).rrBand)})${rrSrc(a).rrT2 != null ? ` · behaviour ${rrSrc(a).rrT2}/100` : ""}` : a.overall ? ` · score ${Number(a.overall).toFixed(2)} (${esc(a.band || "")})` : ""}. Amounts are seen only by HRD, Finance and the General Manager.</p>
       <div class="stack" style="gap:8px">${opt("raise", "Recommend a salary increase", `Goes to the General Manager${gm ? ` (${esc(gm.name)})` : ""} for approval, then to Finance.`)}${opt("monitor", "Monitor first", "No decision yet — the supervisor reviews again after the monitoring period.")}${opt("none", "No salary increase", "The review is closed.")}</div>
       ${f.dec === "raise" ? `${f.cur ? "" : `<div class="note warn">${ic("info")}<div>No salary is recorded for ${esc(first(a.empId))} yet — enter the current one (it is saved with the decision).</div></div>
         <div class="fields"><label class="f"><span>Current basic salary (Rp)</span><input type="text" inputmode="numeric" name="oldBasic" data-rerender="1" value="${esc(dv(k, "oldBasic", ""))}"></label><label class="f"><span>Current transport + phone (Rp)</span><input type="text" inputmode="numeric" name="oldTransport" data-rerender="1" value="${esc(dv(k, "oldTransport", ""))}"></label></div>`}
@@ -2957,16 +2969,57 @@ async function apSalGM(id, yes){
   }, yes ? "Approved — Finance was notified." : "Declined — HRD was notified.");
   if(ok){ S.modal = null; delete S.drafts[k]; S.ui.apErr = ""; renderModal(); render(); }
 }
+/* salary upload (HRD): Employee ID, Basic Salary, Transport + Phone, Effective from — one history entry per row (source "upload").
+   Nobody can write their own salary (RLS 0019), so your own row is skipped. */
+async function salTemplate(){
+  try { const X = await loadXLSX(), wb = X.utils.book_new(), head = ["Employee ID","Name (info)","PT (info)","Basic Salary","Transport + Phone","Effective from (DD/MM/YYYY)"];
+    const rows = activeE().filter(e => !e.system).sort((a,b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name)).map(e => { const c = salaryAt(e.id, today()); return [e.empNo, e.name, coCode(e), c?.basic || "", c?.transport || "", ""]; });
+    const ws = X.utils.aoa_to_sheet([head].concat(rows)); ws["!cols"] = head.map(h => ({wch:Math.max(14, h.length + 4)}));
+    X.utils.book_append_sheet(wb, ws, "Salaries");
+    X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([["Salaries — how to fill"],[""],["• One row per employee; Employee ID must match the HRM. Name and PT are for your information."],["• Amounts in Rupiah: 4500000, 4.500.000 or Rp 4.500.000."],["• Effective from: the date the salary starts (DD/MM/YYYY). Empty = the start of the current contract."],["• Leave the amounts empty to skip a person. Confidential: only HRD, Finance and the GM see salaries."]]), "How to use");
+    await download(`ONEderland_Salaries_${today()}.xlsx`, X.write(wb, {type:"array", bookType:"xlsx"})); }
+  catch(e){ toast("The template couldn't be created."); }
+}
+async function salRead(file){
+  S.ui.salUp = {loading:true, file:file.name}; render();
+  try { const X = await loadXLSX(), wb = X.read(await file.arrayBuffer(), {type:"array"}), rows = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:false, defval:""});
+    const hk = x => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, ""), head = (rows[0] || []).map(hk), col = (...l) => l.map(hk).map(x => head.findIndex(h => h.startsWith(x))).find(i => i >= 0) ?? -1;
+    const ci = col("Employee ID"), cb = col("Basic Salary"), ct = col("Transport"), cf = col("Effective from"), out = [], problems = [], mine = S.realEmpId || S.me;
+    if(ci < 0 || cb < 0) throw new Error("The sheet needs the columns Employee ID and Basic Salary — use the template.");
+    const amt = v => { const t = String(v ?? "").trim(); if(!t) return null; if(/[a-z]/i.test(t.replace(/^rp\.?\s*/i, ""))) return NaN; return Math.round(Number(t.replace(/^rp\.?\s*/i, "").replace(/[.\s]/g, "").replace(",", "."))); };
+    rows.slice(1).forEach((r, i) => { const line = i + 2, id = String(r[ci] || "").trim(); if(!id && !String(r[cb] || "").trim()) return;
+      const e = empByNo(id), b = amt(r[cb]), t = ct >= 0 ? amt(r[ct]) : 0, fr = cf >= 0 ? String(r[cf] || "").trim() : "";
+      if(!e){ problems.push([line, `Employee ID “${id}” isn't in the HRM.`]); return; }
+      if(b == null){ return; }
+      if(isNaN(b) || b <= 0 || (t != null && isNaN(t))){ problems.push([line, `${e.name}: amounts must be numbers (e.g. 4500000).`]); return; }
+      if(e.id === mine){ problems.push([line, `${e.name}: your own salary can't be entered by you — ask another HRD.`]); return; }
+      let from = e.contract?.start || e.joinDate || today();
+      if(fr){ const m = fr.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/); if(!m){ problems.push([line, `${e.name}: date “${fr}” must be DD/MM/YYYY.`]); return; } from = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; }
+      out.push({e, basic:b, transport:t || 0, from}); });
+    S.ui.salUp = {file:file.name, rows:out, problems};
+  } catch(err){ S.ui.salUp = {file:file.name, rows:[], problems:[[0, err.message || "The file couldn't be read."]]}; }
+  render();
+}
+async function salSave(){
+  const u = S.ui.salUp; if(!u?.rows?.length || !isHR()) return; const by = S.realEmpId || S.me, now = new Date().toISOString();
+  const ok = await run(async () => { for(const r of u.rows) await salaryAdd(r.e.id, {id:uid("s"), from:r.from, basic:r.basic, transport:r.transport, source:"upload", ref:u.file, by, at:now}); audit("salary_upload", u.file, `${u.rows.length} employees`); }, `${u.rows.length} salar${u.rows.length > 1 ? "ies" : "y"} saved.`);
+  if(ok) S.ui.salUp = null; render();
+}
 /* Payroll → Salaries: current salary per employee and the increases (HRD + Finance) */
 function paySalariesBody(){
   const L = activeE().filter(e => !e.system && coOk(e, S.ui.payCo)).sort((a, b) => coCode(a).localeCompare(coCode(b)) || a.name.localeCompare(b.name));
   const raises = (S.R.salary || []).filter(x => String(x.id).startsWith("raise~")).sort((a, b) => String(b.gmAt || b.hrAt || "").localeCompare(String(a.gmAt || a.hrAt || "")));
   const st = {gm:["Waiting GM","p-pending"], approved:["Approved","p-approved"], rejected:["Declined by GM","p-rejected"], none:["No increase","p-neutral"], monitor:["Monitoring","p-info"]};
   return `<div class="card-b stack"><div class="note">${ic("shield")}<div>Confidential — only HRD, Finance and the General Manager can see salaries. Year 1 comes from the contract; later years only from an approved salary review. The salary template fills Basic Salary and Transport + Phone from here.</div></div>
-    ${COS().length ? `<label class="f" style="max-width:280px"><span>Company</span>${coSel("pay-co", S.ui.payCo || "")}</label>` : ""}</div>
+    ${COS().length ? `<label class="f" style="max-width:280px"><span>Company</span>${coSel("pay-co", S.ui.payCo || "")}</label>` : ""}
+    ${isHR() ? `<div class="row"><button class="btn" type="button" data-act="sal-tpl">${ic("download")}Salary template</button><label class="btn">${ic("upload")}Upload salaries<input type="file" accept=".xlsx,.xls,.csv" data-salup="1" style="display:none"></label></div>` : ""}
+    ${S.ui.salUp ? (u => u.loading ? `<div class="note">${ic("clock")}<div>Reading ${esc(u.file)}…</div></div>` : `<div class="card" style="border-color:var(--pri)"><div class="card-b stack"><b>${esc(u.file)}: ${u.rows.length} salar${u.rows.length === 1 ? "y" : "ies"} ready${u.problems.length ? ` · ${u.problems.length} problem(s)` : ""}</b>
+      ${u.rows.length ? `<div class="tw"><table class="t"><thead><tr><th>Employee</th><th class="r">Basic</th><th class="r">Transport + phone</th><th>From</th></tr></thead><tbody>${u.rows.map(r => `<tr><td>${esc(r.e.name)}</td><td class="r num">${rp(r.basic)}</td><td class="r num">${rp(r.transport)}</td><td>${fmt(r.from)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${u.problems.length ? `<ul class="errs">${u.problems.map(([l, m]) => `<li>${l ? `Row ${l}: ` : ""}${esc(m)}</li>`).join("")}</ul>` : ""}
+      <div class="row"><button class="btn pri" type="button" data-act="sal-save" ${u.rows.length ? "" : "disabled"}>${ic("check")}Save ${u.rows.length}</button><button class="btn" type="button" data-act="sal-up-x">Cancel</button></div></div></div>`)(S.ui.salUp) : ""}</div>
     <div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th class="r">Basic salary</th><th class="r">Transport + phone</th><th>Since</th><th>Source</th></tr></thead><tbody>
     ${L.map(e => { const c = salaryAt(e.id, today()), nx = salHist(e.id).find(x => x.from > today());
-      return `<tr><td class="wide">${who(e.id, [coCode(e), divOf(e)].filter(Boolean).join(" · "))}</td><td data-l="Basic" class="r num">${c ? rp(c.basic) : `<span class="muted">not recorded</span>`}${nx ? `<span class="small muted" style="display:block">→ ${rp(nx.basic)} from ${fmt(nx.from)}</span>` : ""}</td><td data-l="Transport" class="r num">${c ? rp(c.transport) : "—"}</td><td data-l="Since" class="small">${c ? fmt(c.from) : "—"}</td><td data-l="Source" class="small muted">${c ? (c.source === "raise" ? "Salary review" : "Contract") : ""}</td></tr>`; }).join("")}</tbody></table></div>
+      return `<tr><td class="wide">${who(e.id, [coCode(e), divOf(e)].filter(Boolean).join(" · "))}</td><td data-l="Basic" class="r num">${c ? rp(c.basic) : `<span class="muted">not recorded</span>`}${nx ? `<span class="small muted" style="display:block">→ ${rp(nx.basic)} from ${fmt(nx.from)}</span>` : ""}</td><td data-l="Transport" class="r num">${c ? rp(c.transport) : "—"}</td><td data-l="Since" class="small">${c ? fmt(c.from) : "—"}</td><td data-l="Source" class="small muted">${c ? (c.source === "raise" ? "Salary review" : c.source === "upload" ? "Upload" : "Contract") : ""}</td></tr>`; }).join("")}</tbody></table></div>
     <div class="card-h" style="border-top:1px solid var(--line)"><h2>Salary reviews</h2><span class="tag">${raises.length}</span></div>
     ${raises.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th class="r">Basic</th><th class="r">Transport + phone</th><th>From</th><th>Status</th><th>Decided</th></tr></thead><tbody>${raises.map(r => `<tr class="click" data-act="ap-open" data-id="${esc(r.apId)}"><td class="wide">${who(r.empId, "")}</td><td data-l="Basic" class="r num">${["gm","approved","rejected"].includes(r.status) ? `${rp(r.old?.basic)} → <b>${rp(r.basic)}</b> <span class="small muted">+${r.pct}%</span>` : rp(r.old?.basic)}</td><td data-l="Transport" class="r num">${rp(r.transport)}</td><td data-l="From">${r.from ? fmt(r.from) : r.status === "monitor" ? `${r.months} month(s)` : "—"}</td><td data-l="Status"><span class="pill ${(st[r.status] || st.gm)[1]}">${(st[r.status] || st.gm)[0]}</span></td><td data-l="Decided" class="small muted">${r.gmAt ? `${esc(nm(r.gmBy))} · ${fmt(r.gmAt.slice(0, 10))}` : `HR ${esc(nm(r.hrBy))} · ${fmt((r.hrAt || "").slice(0, 10))}`}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No salary reviews decided yet.</div>`}`;
 }
@@ -6400,6 +6453,9 @@ document.addEventListener("click", async ev => {
     case "ot-open": S.ui.otErr = ""; S.modal = {kind:"otview", id}; renderModal(); return;
     case "ot-tab": S.ui.otTab = v; render(); return;
     case "sd-ym": S.ui.sdYm = v; render(); return;
+    case "sal-tpl": await salTemplate(); return;
+    case "sal-save": await salSave(); return;
+    case "sal-up-x": S.ui.salUp = null; render(); return;
     case "ot-row-add": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}; d._n = Math.min(31, (Number(d._n) || 1) + 1); renderModal(); return; }
     case "ot-row-del": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}, n = Number(d._n) || 1, i = Number(v);
       for(let j = i; j < n - 1; j++){ d["d" + j] = d["d" + (j + 1)] || ""; d["h" + j] = d["h" + (j + 1)] || ""; } delete d["d" + (n - 1)]; delete d["h" + (n - 1)]; d._n = Math.max(1, n - 1); renderModal(); return; }
@@ -6537,6 +6593,7 @@ document.addEventListener("change", async ev => {
   if(t.dataset.offwd !== undefined){ const o = t.dataset.offwd, w = Number(t.dataset.w), cur = offSched(o).workdays || sched().workdays || [];
     await setCfg(`officeHours.${o}.workdays`, t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.dataset.sd){ await sdToggle(t.dataset.sd, t.checked); return; }
+  if(t.dataset.salup){ const f = t.files?.[0]; t.value = ""; if(f) await salRead(f); return; }
   if(t.dataset.sddiv !== undefined){ const cur = SD().divisions || [], d = t.dataset.sddiv; await setCfg("satDuty.divisions", t.checked ? [...new Set(cur.concat([d]))] : cur.filter(x => x !== d)); return; }
   if(t.dataset.wd){ const w = Number(t.dataset.wd), cur = sched().workdays || []; await setCfg("schedule.workdays", t.checked ? [...new Set(cur.concat([w]))].sort() : cur.filter(x => x !== w)); return; }
   if(t.classList.contains("flow-add") && t.value){ const g = t.dataset.g || "staff", key = FLOW_GROUPS.find(x => x[0] === g)[2]; await setCfg(key + "." + t.dataset.k, (flowsOf(g)[t.dataset.k] || []).concat([t.value])); return; }
