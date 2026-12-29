@@ -443,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.41", SCHEMA = 2;
+const APP_VERSION = "4.42", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1729,7 +1729,31 @@ function pContract(e){
     ${inProb(e) && isHR() ? `<div class="card-b row" style="padding-top:0"><button class="btn sm pri" type="button" data-act="prob-confirm" data-id="${e.id}">${ic("check")}Confirm probation passed</button><span class="small muted">Sets the status to Active and adds the leave quota of this contract. Done automatically when HR signs off a Final review with “Confirm appointment”.</span></div>` : ""}
     <div class="card-h" style="border-top:1px solid var(--line)"><h2>Contract history</h2></div>
     <div class="tw"><table class="t rt"><thead><tr><th>Type</th><th>Start</th><th>End</th></tr></thead><tbody>${hist.map(h => `<tr><td data-l="Type"><b style="font-weight:600">${esc(h.type)}</b>${h.prob ? ` <span class="small muted">· ${h.prob} mo. probation</span>` : ""}</td><td data-l="Start">${fmt(h.start)}</td><td data-l="End">${h.end?fmt(h.end):"—"}</td></tr>`).join("")}</tbody></table></div></section>
+  ${pSalaryCard(e)}
   <section class="card"><div class="card-h"><h2>Reminders</h2>${isHR()?`<button class="btn sm" type="button" data-act="rem-new" data-emp="${e.id}">${ic("plus")}Add</button>`:""}</div>${reminderList(rems)}</section></div>`;
+}
+/* 4.42: salary on the profile (Contract tab) — HRD, Finance and the GM see it (never their own); HRD can update it directly */
+function pSalaryCard(e){
+  if(!seeSalary() || e.id === (S.realEmpId || S.me)) return "";
+  const cur = salaryAt(e.id, today()), hist = salHist(e.id).slice().reverse(), k = "salp-" + e.id, edit = S.ui.salEdit === e.id && isHR();
+  const src = x => ({contract:"Contract", raise:"Salary review", upload:"Upload", manual:"Updated on profile"})[x.source] || x.source || "";
+  return `<section class="card"><div class="card-h"><h2>Salary</h2><span class="tag">Confidential</span>${isHR() && !edit ? `<button class="btn sm" type="button" data-act="salp-edit" data-id="${e.id}">${ic("edit")}Update salary</button>` : ""}</div>
+    <div class="card-b kv"><div><span>Basic salary</span>${cur ? rp(cur.basic) : "—"}</div><div><span>Transport + phone</span>${cur ? rp(cur.transport) : "—"}</div><div><span>Since</span>${cur ? fmt(cur.from) : "—"}</div></div>
+    ${edit ? `<form class="card-b stack" data-draft="${k}" data-submit="noop" style="border-top:1px solid var(--line)"><div class="fields">
+      <label class="f"><span>Basic salary (Rp)</span><input type="text" inputmode="numeric" name="basic" value="${esc(dv(k,"basic", cur?.basic ?? ""))}"></label>
+      <label class="f"><span>Transport + phone (Rp)</span><input type="text" inputmode="numeric" name="transport" value="${esc(dv(k,"transport", cur?.transport ?? ""))}"></label>
+      <label class="f"><span>Effective from</span><input type="date" name="from" value="${esc(dv(k,"from", today()))}"></label></div>
+      <label class="f"><span>Note (optional)</span><input type="text" name="note" maxlength="200" value="${esc(dv(k,"note",""))}" placeholder="e.g. correction of the uploaded amount"></label>
+      <p class="small muted" style="margin:0">Payroll uses the salary valid at the end of each month. Raises normally go through the salary review; use this for corrections and agreed changes.</p>
+      <div class="row"><button class="btn pri" type="button" data-act="salp-save" data-id="${e.id}">${ic("check")}Save salary</button><button class="btn" type="button" data-act="salp-x">Cancel</button></div></form>` : ""}
+    ${hist.length ? `<div class="tw"><table class="t rt"><thead><tr><th>From</th><th class="r">Basic</th><th class="r">Transport + phone</th><th>Source</th></tr></thead><tbody>${hist.map(x => `<tr><td data-l="From">${fmt(x.from)}</td><td data-l="Basic" class="r num">${rp(x.basic)}</td><td data-l="Transport + phone" class="r num">${rp(x.transport)}</td><td data-l="Source" class="small muted">${esc(src(x))}${x.note ? ` · ${esc(x.note)}` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="card-b"><p class="small muted" style="margin:0">No salary recorded yet.</p></div>`}</section>`;
+}
+async function salpSave(id){
+  if(!isHR() || id === (S.realEmpId || S.me)) return; const k = "salp-" + id, basic = rpIn(dv(k,"basic","")), transport = rpIn(dv(k,"transport","")), from = dv(k,"from", today());
+  if(!basic){ toast("Fill in the basic salary."); return; } if(!/^\d{4}-\d{2}-\d{2}$/.test(from)){ toast("Pick the effective date."); return; }
+  const note = String(dv(k,"note","") || "").trim().slice(0, 200), by = S.realEmpId || S.me;
+  const ok = await run(async () => { await salaryAdd(id, Object.assign({id:uid("s"), from, basic, transport, source:"manual", by, at:new Date().toISOString()}, note ? {note} : {})); audit("salary_update", emp(id)?.name || id, `from ${from}`); }, "Salary updated.");
+  if(ok){ S.ui.salEdit = null; delete S.drafts[k]; } render();
 }
 function pHistory(e){
   const canAdd = isHR() || e.supervisorId === S.me;
@@ -3024,7 +3048,7 @@ function paySalariesBody(){
   const st = {gm:["Waiting GM","p-pending"], approved:["Approved","p-approved"], rejected:["Declined by GM","p-rejected"], none:["No increase","p-neutral"], monitor:["Monitoring","p-info"]};
   return `<div class="card-b stack"><div class="note">${ic("shield")}<div>Confidential — only HRD, Finance and the General Manager can see salaries. Year 1 comes from the contract; later years only from an approved salary review. The salary template fills Basic Salary and Transport + Phone from here.</div></div>
     ${COS().length ? `<label class="f" style="max-width:280px"><span>Company</span>${coSel("pay-co", S.ui.payCo || "")}</label>` : ""}
-    ${isHR() ? `<div class="row"><button class="btn" type="button" data-act="sal-tpl">${ic("download")}Salary template</button><label class="btn">${ic("upload")}Upload salaries<input type="file" accept=".xlsx,.xls,.csv" data-salup="1" style="display:none"></label></div>` : ""}
+    ${isHR() ? `<div class="row"><button class="btn" type="button" data-act="sal-tpl">${ic("download")}Basic salary & transport template</button><label class="btn">${ic("upload")}Upload basic salary & transport + phone<input type="file" accept=".xlsx,.xls,.csv" data-salup="1" style="display:none"></label></div>` : ""}
     ${S.ui.salUp ? (u => u.loading ? `<div class="note">${ic("clock")}<div>Reading ${esc(u.file)}…</div></div>` : `<div class="card" style="border-color:var(--pri)"><div class="card-b stack"><b>${esc(u.file)}: ${u.rows.length} salar${u.rows.length === 1 ? "y" : "ies"} ready${u.problems.length ? ` · ${u.problems.length} problem(s)` : ""}</b>
       ${u.rows.length ? `<div class="tw"><table class="t"><thead><tr><th>Employee</th><th class="r">Basic</th><th class="r">Transport + phone</th><th>From</th></tr></thead><tbody>${u.rows.map(r => `<tr><td>${esc(r.e.name)}</td><td class="r num">${rp(r.basic)}</td><td class="r num">${rp(r.transport)}</td><td>${fmt(r.from)}</td></tr>`).join("")}</tbody></table></div>` : ""}
       ${u.problems.length ? `<ul class="errs">${u.problems.map(([l, m]) => `<li>${l ? `Row ${l}: ` : ""}${esc(m)}</li>`).join("")}</ul>` : ""}
@@ -4230,7 +4254,7 @@ function vPayroll(){
   if(!isPayroll()) return `<div class="card empty">Payroll is only available to Finance, HRD and Admin.</div>`;
   const tab = S.ui.paytab || "runs";
   const head = `<div class="page-h"><div><h1>Payroll</h1><p>Upload the month's salary sheet, check it, and publish password-protected payslips to every employee's profile. Employees download them from My Payslips.</p></div>
-    <div class="row"><label class="f" style="width:170px;margin:0"><span class="small">Salary month</span><input type="month" id="pay-tpl-month" value="${esc(payMonth())}"></label><button class="btn" type="button" data-act="pay-tpl" title="Salary sheet for ${esc(periodLabel(payMonth()))} with each person's attendance recap">${ic("doc")}Salary template</button><button class="btn pri" type="button" data-act="pay-upload">${ic("upload")}Upload salaries</button></div></div>`;
+    <div class="row"><label class="f" style="width:170px;margin:0"><span class="small">Salary month</span><input type="month" id="pay-tpl-month" value="${esc(payMonth())}"></label><button class="btn" type="button" data-act="pay-tpl" title="Salary sheet for ${esc(periodLabel(payMonth()))} with each person's attendance recap">${ic("doc")}Payroll template</button><button class="btn pri" type="button" data-act="pay-upload">${ic("upload")}Upload payroll</button></div></div>`;
   const tabs = `<section class="card"><div class="tabs" role="tablist" style="padding:0 14px">${[["runs","Payslips"],["salaries","Salaries"],["log","Upload history"],["settings","Payslip layout"]].map(([k,l]) => `<button type="button" role="tab" data-act="paytab" data-v="${k}" aria-selected="${tab===k}">${l}</button>`).join("")}</div>`;
   return head + (S.ui.payUp ? payUploadPanel() : "") + tabs + (tab === "settings" ? paySettingsBody() : tab === "salaries" ? paySalariesBody() : tab === "log" ? `<div class="card-b">${logList("payruns")}</div>` : payRunsBody()) + `</section>`;
 }
@@ -4379,7 +4403,7 @@ function buildPay(P){
 }
 function payUploadPanel(){
   const P = S.ui.payParse, close = `<button class="ib plain" type="button" data-act="pay-upclose" aria-label="Close">${ic("x")}</button>`;
-  if(!P || P.error) return `<section class="card"><div class="card-h"><span class="tile c5">${ic("upload")}</span><h2>Upload salaries</h2>${close}</div><div class="card-b stack">
+  if(!P || P.error) return `<section class="card"><div class="card-h"><span class="tile c5">${ic("upload")}</span><h2>Upload payroll — ${esc(periodLabel(payMonth()))}</h2>${close}</div><div class="card-b stack">
     <label class="drop" id="pay-drop"><input type="file" id="pay-file" accept=".xlsx,.xls,.csv"><span class="tile c1">${ic("upload")}</span><b>Drop the filled salary template here or click to choose</b><span class="small muted">One row per employee with the income and deduction amounts.</span></label>
     ${P?.error ? `<ul class="errs"><li>${esc(P.error)}</li></ul>` : ""}</div></section>`;
   if(P.loading) return `<section class="card"><div class="empty"><b>Reading ${esc(P.file)}…</b></div></section>`;
@@ -6482,6 +6506,9 @@ document.addEventListener("click", async ev => {
     case "sal-tpl": await salTemplate(); return;
     case "sal-save": await salSave(); return;
     case "sal-up-x": S.ui.salUp = null; render(); return;
+    case "salp-edit": if(!isHR()) return; S.ui.salEdit = id; render(); return;
+    case "salp-x": S.ui.salEdit = null; render(); return;
+    case "salp-save": await salpSave(id); return;
     case "ot-row-add": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}; d._n = Math.min(31, (Number(d._n) || 1) + 1); renderModal(); return; }
     case "ot-row-del": { const d = S.drafts["ot-new"] = S.drafts["ot-new"] || {}, n = Number(d._n) || 1, i = Number(v);
       for(let j = i; j < n - 1; j++) for(const f of ["d","s","e"]) d[f + j] = d[f + (j + 1)] || ""; for(const f of ["d","s","e"]) delete d[f + (n - 1)]; d._n = Math.max(1, n - 1); renderModal(); return; }

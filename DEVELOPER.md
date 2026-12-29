@@ -235,3 +235,9 @@ Notifications were readable by every signed-in member. Now read/update/delete on
   `_assets/` path; payroll-only by the bucket policy). New action "download" (the employee themself or payroll) rebuilds the PDF from
   it and locks it with the CURRENT birth date; slips published before 4.41 return `{fallback:true}` and the stored PDF is used.
 - `HRM.downloadPayslip(path, filename, empId, period)` calls it; `removePayslip` also removes the JSON.
+
+## v4.42 — clearer payroll buttons; salary on the profile
+- Payroll header: "Payroll template" / "Upload payroll" (the month's payslip sheet). Salaries tab: "Basic salary & transport template" /
+  "Upload basic salary & transport + phone".
+- Profile → Contract: `pSalaryCard(e)` (seeSalary, never one's own) shows the current salary and history; HRD can "Update salary"
+  (`salpSave` → `salaryAdd` with source "manual", effective date and optional note).
