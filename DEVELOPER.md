@@ -248,3 +248,8 @@ Notifications were readable by every signed-in member. Now read/update/delete on
   first unpaid date); the whole request follows the Unpaid Leave flow. With no Annual left the request is saved as type "unpaid".
 - `balance()` counts only the Annual part; `leaveMonth()` puts days from `unpaidFrom` in the unpaid bucket (payroll deduction);
   `typeName()` adds " + Unpaid", `reqRows` shows the split.
+
+## v4.43.2 — overtime paid with the month worked (no cut-off)
+- `otPayMonth(date, on)`: the month worked; a date of last month is paid with this month; older dates can't be claimed.
+- `otPm(line, claim)`: the month a line is paid with — the month worked, or the month of the GM approval if that month had already
+  ended. Used by `otPayFor` (payroll template) and the claim view, so claims saved under the old cut-off rule are read correctly.

@@ -448,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.43.1", SCHEMA = 2;
+const APP_VERSION = "4.43.2", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -2375,8 +2375,8 @@ function rrPdf(a, P){
    The employee claims hours per date; HRD checks them against the attendance scans and sets the hours it accepts (ok);
    the General Manager approves; Finance is notified. Pay (HRD, Finance, GM only): ok hours ÷ 7.5 × basic salary ÷ effective days
    of the month — "working days" (the employee's own working days minus public holidays) or "days in month − 4" (per company,
-   Settings → Companies). Cut-off: 3 days before payday (last Indonesian working day of the month); a date claimed after its
-   month's cut-off is paid the next month; later than that it can't be claimed. */
+   Settings → Companies). Until 4.43.1 a cut-off 3 days before payday moved claims to the next month; since 4.43.2 see otPayMonth / otPm.
+   */
 const OT_ST = {hr:["Waiting HRD check","p-pending"], gm:["Waiting GM approval","p-pending"], approved:["Approved","p-approved"], rejected:["Rejected","p-rejected"], cancelled:["Cancelled","p-neutral"]};
 const OT_H = 7.5;
 const otAll = () => (S.R.overtime || []).slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -2384,7 +2384,11 @@ const otOf = id => (S.R.overtime || []).find(x => x.id === id) || null;
 const monthEnd = ym => addDays(iso(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 1)), -1);
 function paydayOf(ym){ for(let d = monthEnd(ym); d >= `${ym}-01`; d = addDays(d, -1)) if(isWorkday(d, {holCal:"ID"})) return d; return monthEnd(ym); }
 const cutoffOf = ym => addDays(paydayOf(ym), -3);
-function otPayMonth(date, on){ const m = date.slice(0, 7), n = addMonths(m + "-01", 1).slice(0, 7); return on <= cutoffOf(m) ? m : on <= cutoffOf(n) ? n : null; }
+/* 4.43.2: no cut-off any more — pay day is at the end of the month, so overtime is paid with the salary of the month it was worked.
+   A date of last month can still be claimed and is paid with this month's salary; older dates can't be claimed. */
+function otPayMonth(date, on){ const m = date.slice(0, 7), cur = on.slice(0, 7), prev = addMonths(cur + "-01", -1).slice(0, 7); return m >= cur ? m : m === prev ? cur : null; }
+/* the month a line is paid with: the month worked, or — when approved after that month ended — the month of the approval */
+const otPm = (l, c) => { const dm = String(l.date || "").slice(0, 7), ref = (c?.status === "approved" ? (c.gmAt || c.updatedAt || today()) : today()).slice(0, 7); return dm >= ref ? dm : ref; };
 function effDays(e, ym){
   const end = monthEnd(ym), days = Number(end.slice(8, 10));
   if(coOf(e)?.effDays === "calendar-4") return days - 4;
@@ -2396,7 +2400,7 @@ function otLinePay(e, ln, pm){ const sal = salaryAt(e.id, monthEnd(pm)); if(!sal
 function unpaidPayFor(e, ym, sal){ const d = leaveMonth(e, ym).unpaid || 0; sal = sal || salaryAt(e.id, monthEnd(ym)); return d && sal?.basic ? Math.round(sal.basic / effDays(e, ym) * d) : 0; }
 /* total approved hours of the month ÷ 7.5 × basic salary ÷ effective days — rounded once, on the total */
 function otPayFor(empId, ym){ const e = emp(empId); if(!e) return 0; let h = 0;
-  for(const c of otAll()) if(c.empId === empId && c.status === "approved") for(const ln of c.lines || []) if(ln.pm === ym && Number(ln.ok) > 0) h += Number(ln.ok);
+  for(const c of otAll()) if(c.empId === empId && c.status === "approved") for(const ln of c.lines || []) if(otPm(ln, c) === ym && Number(ln.ok) > 0) h += Number(ln.ok);
   return h ? (otLinePay(e, {ok:h}, ym) || 0) : 0; }
 const otSpan = (a, b) => { const x = toMin(a), y = toMin(b); if(x == null || y == null || x === y) return 0; const m = y > x ? y - x : y + 1440 - x; return Math.floor(m / 30) / 2; };   // 4.38.3: hours from start–end (past midnight allowed), in steps of 0.5
 const otTime = l => l.start && l.end ? `${l.start}–${l.end}` : "";
@@ -2415,10 +2419,10 @@ function vOvertime(){
   const tab = tabs.some(t => t[0] === S.ui.otTab) ? S.ui.otTab : tabs[1]?.[2] ? tabs[1][0] : "mine";
   const team = new Set(isLead() ? teamAll(S.me).map(x => x.id) : []);
   const list = otAll().filter(c => tab === "mine" ? c.empId === S.me : tab === "hr" ? c.status === "hr" : tab === "gm" ? c.status === "gm" : tab === "team" ? team.has(c.empId) : true);
-  const m = today().slice(0, 7), co = cutoffOf(m);
+  const m = today().slice(0, 7);
   return `<div class="page-h"><div><h1>Overtime</h1><p>Claim overtime hours per date. HRD checks them against the attendance, the General Manager approves, and Finance adds them to the payroll.</p></div>
     <div class="row"><button class="btn pri" type="button" data-act="ot-new">${ic("plus")}New overtime claim</button></div></div>
-  <div class="note">${ic("clock")}<div>Cut-off for ${MONL[Number(m.slice(5)) - 1]}: <b>${fmt(co)}</b> (3 days before payday ${fmt(paydayOf(m))}). Overtime claimed after the cut-off is paid with the next month's salary.</div></div>
+  <div class="note">${ic("clock")}<div>Overtime is paid with the salary of the month it was worked (payday ${fmt(paydayOf(m))}). Claims approved after that month has ended are paid with the next salary.</div></div>
   <section class="card"><div class="card-h"><div class="seg" role="group">${tabs.map(([k, l, n]) => `<button type="button" data-act="ot-tab" data-v="${k}" aria-pressed="${tab === k}">${l}${n ? ` <span class="badge">${n}</span>` : ""}</button>`).join("")}</div></div>
     ${list.length ? `<div class="tw"><table class="t rt"><thead><tr><th>No.</th>${tab === "mine" ? "" : "<th>Employee</th>"}<th>Dates</th><th class="r">Claimed</th><th class="r">Approved</th><th>Status</th></tr></thead><tbody>${list.map(c => `<tr class="click" data-act="ot-open" data-id="${esc(c.id)}">
       <td data-l="No.">${esc(c.no)}</td>${tab === "mine" ? "" : `<td data-l="Employee" class="wide">${who(c.empId, divOf(emp(c.empId)))}</td>`}<td data-l="Dates" class="small">${(c.lines || []).map(l => fmt(l.date)).join(", ")}</td>
@@ -2441,7 +2445,7 @@ async function otSubmit(){
   const lines = Array.from({length:n}, (_, i) => { const a = dv(k, "s" + i, ""), b = dv(k, "e" + i, ""); return {date:dv(k, "d" + i, ""), start:a, end:b, hours:otSpan(a, b)}; }).filter(l => l.date || l.start || l.end);
   const reason = String(dv(k, "reason", "") || "").trim();
   const dup = lines.find((l, i) => lines.findIndex(x => x.date === l.date) !== i), taken = lines.find(l => otAll().some(c => c.empId === S.me && !["rejected","cancelled"].includes(c.status) && (c.lines || []).some(x => x.date === l.date)));
-  const err = !reason ? "Write the reason for the overtime." : !lines.length ? "Add at least one date." : lines.some(l => !/^\d{4}-\d{2}-\d{2}$/.test(l.date)) ? "Every line needs a date." : lines.some(l => !l.start || !l.end) ? "Every date needs a start and an end time." : lines.some(l => !(l.hours > 0 && l.hours <= 16)) ? "Each date must be 0.5 to 16 hours (check the start and end times)." : lines.some(l => l.date > t) ? "Overtime can only be claimed after it was worked." : me0?.joinDate && lines.some(l => l.date < me0.joinDate) ? "A date is before your join date." : dup ? `${fmt(dup.date)} is listed twice.` : taken ? `You already claimed ${fmt(taken.date)}.` : lines.find(l => !otPayMonth(l.date, t)) ? `${fmt(lines.find(l => !otPayMonth(l.date, t)).date)} is past the cut-off — it can't be claimed anymore.` : null;
+  const err = !reason ? "Write the reason for the overtime." : !lines.length ? "Add at least one date." : lines.some(l => !/^\d{4}-\d{2}-\d{2}$/.test(l.date)) ? "Every line needs a date." : lines.some(l => !l.start || !l.end) ? "Every date needs a start and an end time." : lines.some(l => !(l.hours > 0 && l.hours <= 16)) ? "Each date must be 0.5 to 16 hours (check the start and end times)." : lines.some(l => l.date > t) ? "Overtime can only be claimed after it was worked." : me0?.joinDate && lines.some(l => l.date < me0.joinDate) ? "A date is before your join date." : dup ? `${fmt(dup.date)} is listed twice.` : taken ? `You already claimed ${fmt(taken.date)}.` : lines.find(l => !otPayMonth(l.date, t)) ? `${fmt(lines.find(l => !otPayMonth(l.date, t)).date)} is too long ago — only this month and last month can be claimed.` : null;
   if(err){ S.ui.otErr = err; renderModal(); return; }
   for(const l of lines) l.pm = otPayMonth(l.date, t);
   const total = otTotal(lines, "hours"), nn = await nextNumber("OT", t.slice(0, 4)), now = new Date().toISOString(), hd = hrdApprover(me0);
@@ -2460,13 +2464,13 @@ function mOtView(){
   const e = emp(c.empId) || {}, k = "otv-" + c.id, hrNow = isHR() && c.status === "hr" && c.empId !== S.me, gmNow = isGMe() && c.status === "gm" && c.empId !== S.me, money = seeSalary() && c.empId !== S.me;
   const okv = (l, i) => hrNow ? Math.round((Number(dv(k, "ok" + i, l.ok ?? l.hours)) || 0) * 2) / 2 : (l.ok ?? null);
   const okSum = otTotal(c.lines.map((l, i) => ({ok:okv(l, i)})), "ok"), seeScan = isHR() || isGMe() || (isLead() && teamAll(S.me).some(x => x.id === c.empId));
-  const pay = money ? [...new Set(c.lines.map(l => l.pm))].reduce((s, pm) => { const h = c.lines.reduce((t, l, i) => t + (l.pm === pm ? Number(okv(l, i)) || 0 : 0), 0), p = h ? otLinePay(e, {ok:h}, pm) : null; return p == null ? s : s + p; }, 0) : 0;
+  const pay = money ? [...new Set(c.lines.map(l => otPm(l, c)))].reduce((s, pm) => { const h = c.lines.reduce((t, l, i) => t + (otPm(l, c) === pm ? Number(okv(l, i)) || 0 : 0), 0), p = h ? otLinePay(e, {ok:h}, pm) : null; return p == null ? s : s + p; }, 0) : 0;
   return `<form data-draft="${k}" data-submit="noop" novalidate><div class="md-h">${av(c.empId)}<h2>Overtime claim<br><span class="small muted" style="font-family:var(--f-body);font-weight:500">${esc(c.no)} · ${esc(nm(c.empId))}</span></h2><span class="pill ${OT_ST[c.status]?.[1] || ""}">${OT_ST[c.status]?.[0] || ""}</span><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
   <div class="md-b stack"><div class="kv"><div><span>Employee</span>${esc(e.position || "")} · ${esc(divOf(e))}</div><div><span>Submitted</span>${fmt(String(c.createdAt).slice(0, 10))}</div><div style="grid-column:1/-1"><span>Reason</span>${esc(c.reason)}</div></div>
     <div class="tw"><table class="t rt"><thead><tr><th>Date</th><th class="r">Claimed</th>${seeScan ? "<th>Attendance</th>" : ""}<th class="r">Approved</th><th>Paid with</th>${money ? `<th class="r">Amount</th>` : ""}</tr></thead><tbody>${c.lines.map((l, i) => { const v = okv(l, i), p = money && v != null ? otLinePay(e, {ok:v}, l.pm) : null; return `<tr>
       <td data-l="Date">${fmt(l.date)} <span class="small muted">${DOWL[parse(l.date).getDay()].slice(0, 3)}</span></td><td data-l="Claimed" class="r num">${otTime(l) ? `<span class="small" style="display:block">${esc(otTime(l))}</span>` : ""}${l.hours} h</td>${seeScan ? `<td data-l="Attendance" class="small">${otDayInfo(e, l.date)}</td>` : ""}
       <td data-l="Approved" class="r num">${hrNow ? `<input type="number" name="ok${i}" min="0" max="16" step="0.5" value="${esc(dv(k, "ok" + i, l.ok ?? l.hours))}" data-rerender="1" style="width:90px">` : v != null ? `<b>${v} h</b>` : "—"}</td>
-      <td data-l="Paid with" class="small">${MONL[Number(l.pm.slice(5)) - 1]} ${l.pm.slice(0, 4)}</td>${money ? `<td data-l="Amount" class="r num">${p != null ? rp(p) : `<span class="small muted">no salary recorded</span>`}</td>` : ""}</tr>`; }).join("")}
+      <td data-l="Paid with" class="small">${MONL[Number(otPm(l, c).slice(5)) - 1]} ${otPm(l, c).slice(0, 4)}</td>${money ? `<td data-l="Amount" class="r num">${p != null ? rp(p) : `<span class="small muted">no salary recorded</span>`}</td>` : ""}</tr>`; }).join("")}
       <tr class="grp"><td><b>Total</b></td><td class="r num"><b>${c.total} h</b></td>${seeScan ? "<td></td>" : ""}<td class="r num"><b>${okSum != null && (hrNow || c.okTotal != null) ? okSum + " h" : "—"}</b></td><td></td>${money ? `<td class="r num"><b>${pay ? rp(pay) : "—"}</b></td>` : ""}</tr></tbody></table></div>
     ${money ? `<p class="small muted" style="margin:0"><span class="tag">confidential</span> Amount = approved hours ÷ ${OT_H} × basic salary ÷ effective days of the month (${coOf(e)?.effDays === "calendar-4" ? "days in the month − 4" : "working days of the month"}).</p>` : ""}
     ${c.hrBy ? `<div class="note">${ic("check")}<div>Checked by ${esc(nm(c.hrBy))} on ${fmt(String(c.hrAt).slice(0, 10))}${c.hrNote ? ` — “${esc(c.hrNote)}”` : ""}</div></div>` : ""}
@@ -2503,8 +2507,8 @@ async function otGM(id, yes){
   const k = "otv-" + id, note = String(dv(k, "note", "") || "").trim().slice(0, 1000), by = S.realEmpId || S.me, now = new Date().toISOString();
   if(!yes && !note){ S.ui.otErr = "Write why the claim is rejected."; renderModal(); return; }
   const c = Object.assign(clone(c0), {status:yes ? "approved" : "rejected", gmBy:by, gmAt:now, gmNote:note, updatedAt:now});
-  /* approved after that month's payroll cut-off → paid with the next payroll that is still open */
-  if(yes){ const t = today(), open = t <= cutoffOf(t.slice(0, 7)) ? t.slice(0, 7) : addMonths(t.slice(0, 7) + "-01", 1).slice(0, 7); c.lines = c.lines.map(l => l.pm < open ? Object.assign({}, l, {pm:open, pmMoved:l.pm}) : l); }
+  /* approved after the month worked has ended → paid with this month's salary (4.43.2) */
+  if(yes) c.lines = c.lines.map(l => { const pm = otPm(l, c), dm = String(l.date).slice(0, 7); return Object.assign({}, l, {pm}, pm !== dm ? {pmMoved:dm} : {}); });
   const ok = await run(async () => {
     await store.put("overtime", c);
     await notify(c.empId, yes ? "Your overtime is approved" : "Your overtime claim was rejected", yes ? `${c.okTotal} h · paid with the ${[...new Set(c.lines.filter(l => l.ok > 0).map(l => MONL[Number(l.pm.slice(5)) - 1]))].join(" / ")} salary` : `“${note.slice(0, 100)}”`, "overtime", c.id, "ot_result",
