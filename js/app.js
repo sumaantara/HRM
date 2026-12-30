@@ -448,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.43", SCHEMA = 2;
+const APP_VERSION = "4.43.1", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -4343,8 +4343,8 @@ async function payTemplate(){
     const items = c.income.map(k => ["i", k]).concat(c.deduction.map(k => ["d", k])), bk = items.map(([, k]) => payBpjsKey(k)), off = PAY_FIXED.length;
     const rows = list.map(e => { const v = bpjsAmounts(e.id), bd = bankOf(e.id);
       return [e.empNo, e.name, "", divOf(e), privOf(e.id).contract?.type || ""]   /* Status = contract type only; empty when no contract is recorded */
-        .concat(bk.map((x, j) => { const nmI = items[j][1], sal = items[j][0] === "i" && seeSalary() ? salaryAt(e.id, `${ym}-${String(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate()).padStart(2, "0")}`) : null;
-          if(sal && /^basic/i.test(nmI)) return sal.basic || ""; if(sal && /transport/i.test(nmI)) return sal.transport || "";
+        .concat(bk.map((x, j) => { const nmI = items[j][1], sal = seeSalary() ? salaryAt(e.id, `${ym}-${String(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate()).padStart(2, "0")}`) : null;
+          if(items[j][0] === "i" && sal && /^basic/i.test(nmI)) return sal.basic || ""; if(items[j][0] === "i" && sal && /transport/i.test(nmI)) return sal.transport || "";
           if(items[j][0] === "i" && /overtime|lembur/i.test(nmI) && seeSalary()){ const p = otPayFor(e.id, ym); if(p) return p; }   /* approved overtime claims (4.36) */
           if(items[j][0] === "d" && /unpaid/i.test(nmI) && sal?.basic){ const p = unpaidPayFor(e, ym, sal); if(p) return p; }   /* unpaid leave (4.38.2) */   /* from the contract / salary reviews (confidential) */
           return x && v && x[1] !== "all" ? (v[x[0] + x[1]] || "") : ""; }), [bd?.bank || "", bd?.account || "", bd?.account ? (bd.holder || e.name) : ""], [coOf(e)?.name || ""]); });
