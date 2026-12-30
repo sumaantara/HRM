@@ -192,8 +192,12 @@ const divOf = x => x?.division || x?.dept || "";
 const who = (id, sub) => `<div class="who">${av(id)}<div><b>${esc(nm(id))}</b><span>${esc(sub ?? divOf(emp(id)))}</span></div></div>`;
 const canSeePrivate = target => { const t = emp(target), m = me(); if(!t || !m) return false; return m.admin || m.id === t.id || t.supervisorId === m.id || ["hrd","gm"].includes(m.role); };
 const LT = () => cfg().leaveTypes;
-const typeName = r => r.kind === "wfh" ? "Work From Home" : (LT()[r.type]?.name || r.type);
-const reqRows = r => [["Request", `${typeName(r)} · ${r.no}`], ["Employee", nm(r.empId)], ["Dates", rangeL(r.start, r.end)], ["Duration", `${r.days} day${r.days === 1 ? "" : "s"}`]]
+const typeName = r => r.kind === "wfh" ? "Work From Home" : (LT()[r.type]?.name || r.type) + (r.unpaidDays > 0 ? " + Unpaid" : "");
+/* 4.43: Annual Leave first. While Annual Leave quota is left, Unpaid Leave can't be requested; an Annual request longer than the
+   quota left becomes Annual for the first days and Unpaid for the rest (r.unpaidDays, r.unpaidFrom = first unpaid date), approved
+   with the Unpaid Leave flow. Only the Annual part uses quota; payroll counts the Unpaid part per month by date. */
+const splitTxt = r => r.unpaidDays > 0 ? `${r.days - r.unpaidDays} day${r.days - r.unpaidDays === 1 ? "" : "s"} Annual + ${r.unpaidDays} day${r.unpaidDays === 1 ? "" : "s"} Unpaid` : "";
+const reqRows = r => [["Request", `${typeName(r)} · ${r.no}`], ["Employee", nm(r.empId)], ["Dates", rangeL(r.start, r.end)], ["Duration", `${r.days} day${r.days === 1 ? "" : "s"}${r.unpaidDays > 0 ? ` (${splitTxt(r)})` : ""}`]]
   .concat(r.location ? [["Location", r.location]] : []).concat(r.steps?.length > 1 ? [["Approval", r.steps.map((x, i) => `${i+1}. ${x.label} (${nm(x.approverId)})`).join("\n")]] : []);
 const unitOf = r => r.kind === "wfh" ? "work" : (LT()[r.type]?.unit || "work");
 const pendingFor = id => S.D.requests.filter(r => r.status === "pending" && r.steps[r.current]?.approverId === id);
@@ -203,7 +207,8 @@ const usesOf = (eid, type) => (Number(emp(eid)?.leaveUsesPrior?.[type]) || 0) + 
 function balance(eid, type){
   const t = LT()[type] || {}, e = emp(eid); let used = 0, pend = 0;
   for(const r of S.D.requests){ if(r.empId !== eid || r.kind !== "leave" || r.type !== type) continue;
-    if(r.status === "approved") used += r.days; else if(r.status === "pending") pend += r.days; }
+    const n = r.days - (Number(r.unpaidDays) || 0);
+    if(r.status === "approved") used += n; else if(r.status === "pending") pend += n; }
   const granted = e?.quotaLog ? e.quotaLog.filter(x => x.type === type).reduce((s,x) => s + Number(x.delta||0), 0) : Number(e?.granted?.[type] || 0);
   let cbUsed = 0, cbPend = 0;
   if(type === "annual" && t.track && e){ const t0 = today(), cb = cbDays(e, "0000-01-01", `${t0.slice(0,4)}-12-31`); cbUsed = cb.filter(d => d <= t0).length; cbPend = cb.length - cbUsed; used += cbUsed; pend += cbPend; }
@@ -443,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.42.6", SCHEMA = 2;
+const APP_VERSION = "4.43", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1313,6 +1318,7 @@ function leaveTypeHint(k){
   const b = balance(S.me, k), parts = [t.track ? `${b.avail} ${t.unit==="calendar"?"calendar":"working"} day(s) available on your profile` : "No quota limit", t.paid ? "paid" : "unpaid"];
   if(Number(t.maxUses) > 0) parts.push(`used ${usesOf(S.me, k)} of ${t.maxUses} times`);
   if(t.doc) parts.push("supporting document required");
+  if(k === "unpaid" && LT().annual?.track && typesFor(me()).some(([x]) => x === "annual") && balance(S.me, "annual").avail > 0) parts.push(`use your ${balance(S.me, "annual").avail} day(s) of Annual Leave first`);
   return parts.join(" · ");
 }
 function evalApply(){
@@ -1320,8 +1326,17 @@ function evalApply(){
   const type = kind === "wfh" ? "wfh" : dv("apply","type", types[0]?.[0]);
   const f = {kind, type, start:dv("apply","start",""), end:dv("apply","end",""), reason:dv("apply","reason",""), doc:dv("apply","doc",false), location:dv("apply","location","")};
   const t = kind === "leave" ? LT()[type] : null, unit = t?.unit || "work";
-  const c = countDays(f.start, f.end, unit, m), steps = buildSteps(m, type), errs = [];
+  const c = countDays(f.start, f.end, unit, m), errs = [];
   const b = kind === "leave" ? balance(m.id, type, Number((f.start || today()).slice(0,4))) : null;
+  // 4.43: Annual first — the part beyond the Annual quota left becomes Unpaid and the request follows the Unpaid Leave flow
+  const annOn = !!LT().annual?.track && typesFor(m).some(([k]) => k === "annual") && !!LT().unpaid;
+  let split = null;
+  if(kind === "leave" && type === "annual" && annOn && c.days > 0 && c.days > b.avail){
+    const ann = Math.max(0, b.avail), unp = c.days - ann; let from = f.start;
+    if(ann > 0) for(let d = f.start; d <= f.end; d = addDays(d, 1)){ if(countDays(f.start, d, unit, m).days > ann){ from = d; break; } }
+    split = {ann, unp, from};
+  }
+  const steps = buildSteps(m, split ? "unpaid" : type);
   if(!f.start || !f.end) errs.push("Choose a start and end date.");
   else {
     if(f.end < f.start) errs.push("End date must be on or after the start date.");
@@ -1329,7 +1344,8 @@ function evalApply(){
     if(f.end >= f.start && !c.days) errs.push("The selected dates contain no working days.");
     if(kind === "leave"){
       if(Number(t?.maxUses) > 0 && usesOf(m.id, type) >= Number(t.maxUses)) errs.push(`${t.name} can be taken at most ${t.maxUses} times. You've used it ${usesOf(m.id, type)} time(s).`);
-      if(!b.unlimited && c.days > b.avail) errs.push(b.granted ? `Not enough ${t.name} quota: ${b.avail} day(s) available, ${c.days} requested.` : `You have no ${t.name} quota yet. HRD adds quota on your profile or at contract renewal.`);
+      if(type === "unpaid" && annOn){ const ab = balance(m.id, "annual"); if(ab.avail > 0) errs.push(`You still have ${ab.avail} day(s) of Annual Leave — use Annual Leave first. Unpaid Leave is only for when Annual Leave is used up.`); }
+      if(!split && !b.unlimited && c.days > b.avail) errs.push(b.granted ? `Not enough ${t.name} quota: ${b.avail} day(s) available, ${c.days} requested.` : `You have no ${t.name} quota yet. HRD adds quota on your profile or at contract renewal.`);
       if(t?.doc && !f.doc && !(type === "sick" && c.days <= 1)) errs.push(`${t.name} requires a supporting document.`);
       if(f.start.slice(0,4) !== f.end.slice(0,4)) errs.push("Leave can't cross into a new year. Split it into two requests.");
     } else if(cfg().wfhMaxPerMonth){
@@ -1341,29 +1357,31 @@ function evalApply(){
   }
   if(!f.reason.trim()) errs.push("Add a short reason for your approver.");
   if(!steps.length) errs.push("No approver could be found. Ask HRD to set your supervisor.");
-  return {f, t, c, steps, errs, b};
+  return {f, t, c, steps, errs, b, split};
 }
 function applySummary(){
-  const {f, t, c, steps, errs, b} = evalApply(), show = S.ui.applyTried;
+  const {f, t, c, steps, errs, b, split} = evalApply(), show = S.ui.applyTried;
   return `<div class="card-h"><h2>Summary</h2></div><div class="card-b stack">
     <div><span class="big">${c.days}</span> <span class="muted">${t?.unit==="calendar"?"calendar":"working"} day${c.days===1?"":"s"}</span>
       ${f.start && f.end && f.end >= f.start ? `<p class="muted small" style="margin-top:6px">${rangeL(f.start,f.end)}</p>` : ""}
       ${c.skipped.length ? `<p class="muted small">Not counted: ${c.skipped.map(esc).join(", ")}</p>` : ""}</div>
-    ${b ? (b.unlimited ? `<div class="note">${ic("info")}<div>${esc(t.name)} has no quota limit${t.paid?"":" and is unpaid"}.</div></div>` :
+    ${split ? `<div class="note warn">${ic("alert")}<div><b>${split.ann > 0 ? `Your Annual Leave runs out after ${split.ann} day${split.ann === 1 ? "" : "s"}.` : "Your Annual Leave is used up."}</b> ${split.ann > 0 ? `The other ${split.unp} day${split.unp === 1 ? "" : "s"} (from ${fmt(split.from)})` : `All ${split.unp} day${split.unp === 1 ? "" : "s"}`} will be <b>Unpaid Leave</b> and deducted from your salary. If you continue, the request follows the Unpaid Leave approval.</div></div>` :
+    b ? (b.unlimited ? `<div class="note">${ic("info")}<div>${esc(t.name)} has no quota limit${t.paid?"":" and is unpaid"}.</div></div>` :
       `<div class="note">${ic("info")}<div>${esc(t.name)} quota: <b class="num">${b.avail}</b> day(s) available → <b class="num">${b.avail - c.days}</b> after this request.</div></div>`) : ""}
     <div><h3 style="margin-bottom:10px">Approval journey</h3>${chain({empId:S.me, steps, status:"pending", current:-1}, true)}</div>
     ${show && errs.length ? `<ul class="errs">${errs.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
   </div>`;
 }
 async function submitApply(){
-  const {f, c, steps, errs} = evalApply();
+  const {f, c, steps, errs, split} = evalApply();
   if(errs.length){ S.ui.applyTried = true; document.getElementById("summary").innerHTML = applySummary(); toast("Please fix the highlighted issues."); return; }
   if(S.preview && !S.preview.writable){ toast("Preview is read-only for people who have their own account."); return; }
   const pre = f.kind === "wfh" ? "WFH" : "LV", ym = f.start.slice(0,7).replace("-","/");
   const n = await nextNumber(pre, f.start.slice(0,4));
   const now = new Date().toISOString();
-  const r = {id:uid("q"), no:`${pre}/${ym}/${n ? String(n).padStart(4,"0") : Date.now().toString(36).toUpperCase()}`, kind:f.kind, type:f.type, empId:S.me, start:f.start, end:f.end, days:c.days,
+  const r = {id:uid("q"), no:`${pre}/${ym}/${n ? String(n).padStart(4,"0") : Date.now().toString(36).toUpperCase()}`, kind:f.kind, type:split && !split.ann ? "unpaid" : f.type, empId:S.me, start:f.start, end:f.end, days:c.days,
     reason:f.reason.trim(), doc:!!f.doc, location:f.location||"", status:"pending", current:0, steps, createdAt:now, updatedAt:now};
+  if(split && split.ann) Object.assign(r, {unpaidDays:split.unp, unpaidFrom:split.from});
   const ok = await run(async () => {
     await store.put("requests", r);
     await notify(steps[0].approverId, `${typeName(r)} needs your approval`, `${nm(S.me)} · ${range(r.start,r.end)} · ${r.days} day(s)`, "approvals", r.id, "request_new",
@@ -3111,7 +3129,7 @@ function leaveMonth(e, ym){
   const o = {annual:0, bereavement:0, marriage:0, matpat:0, other:0, sick:0, unpaid:0}, from = `${ym}-01`, to = addDays(iso(new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 1)), -1);
   for(const r of S.D.requests){ if(r.empId !== e.id || r.kind !== "leave" || r.status !== "approved" || !overlap(r.start, r.end, from, to)) continue;
     const b = lvBucket(r.type), cal = unitOf(r) === "calendar";
-    for(let d = r.start < from ? from : r.start, end = r.end > to ? to : r.end; d <= end; d = addDays(d, 1)) if(cal || isWorkday(d, e)) o[b]++; }
+    for(let d = r.start < from ? from : r.start, end = r.end > to ? to : r.end; d <= end; d = addDays(d, 1)) if(cal || isWorkday(d, e)) o[r.unpaidFrom && d >= r.unpaidFrom ? "unpaid" : b]++; }
   o.cb = cbDays(e, from, to).length; o.annual += o.cb;
   o.total = o.annual + o.bereavement + o.marriage + o.matpat + o.other; return o;
 }

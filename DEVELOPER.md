@@ -241,3 +241,10 @@ Notifications were readable by every signed-in member. Now read/update/delete on
   "Upload basic salary & transport + phone".
 - Profile → Contract: `pSalaryCard(e)` (seeSalary, never one's own) shows the current salary and history; HRD can "Update salary"
   (`salpSave` → `salaryAdd` with source "manual", effective date and optional note).
+
+## v4.43 — Annual Leave first, the rest Unpaid
+- Unpaid Leave can't be requested while Annual Leave quota is left (pending Annual requests count as used).
+- An Annual request longer than the quota left: the first days stay Annual, the rest become Unpaid (`r.unpaidDays`, `r.unpaidFrom` =
+  first unpaid date); the whole request follows the Unpaid Leave flow. With no Annual left the request is saved as type "unpaid".
+- `balance()` counts only the Annual part; `leaveMonth()` puts days from `unpaidFrom` in the unpaid bucket (payroll deduction);
+  `typeName()` adds " + Unpaid", `reqRows` shows the split.
