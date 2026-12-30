@@ -443,7 +443,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.42.5", SCHEMA = 2;
+const APP_VERSION = "4.42.6", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -4307,7 +4307,7 @@ async function savePaySetRaw(k, v){
   await S.db.collection("payruns").doc("settings").set(cur); localPut("payruns", cur); audit("payslip_settings_changed", k, "image");
 }
 // salary month: chosen on the page, else the latest month with attendance data, else this month
-function payMonth(){ if(!S.ui.payMonth){ const ms = monthsWithData(); S.ui.payMonth = ms[ms.length-1] || today().slice(0,7); } return S.ui.payMonth; }
+function payMonth(){ if(!S.ui.payMonth) S.ui.payMonth = today().slice(0,7); return S.ui.payMonth; }   // 4.42.6: opens on the current month (pay day is the last working day of it)
 const ATT_RECAP = ["Office","Work days","Present","Late","Absent","Leave","WFH","Work hours","Overtime hours"];
 // attendance recap for the salary sheet — same numbers as the Attendance report
 function payRecap(e, ym){
