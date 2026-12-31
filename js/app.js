@@ -166,7 +166,7 @@ const overlap = (a1,b1,a2,b2) => a1 <= b2 && a2 <= b1;
 const E = () => S.D.employees.filter(e => !e.system);
 const emp = id => S.D.employees.find(e => e.id === id);
 const nm = id => emp(id)?.name || "Unknown";
-const first = id => nm(id).split(" ")[0];
+const first = id => { const p = nm(id).split(" ").filter(Boolean); return p[0] && p[0].replace(/\./g, "").length < 2 && p[1] ? p[1] : p[0] || ""; };   // "I Putu Suma Antara" → Putu
 const me = () => emp(S.me);
 const role = () => me()?.role;
 const isAdmin = () => !!me()?.admin;
@@ -448,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.46", SCHEMA = 2;
+const APP_VERSION = "4.47", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1497,14 +1497,16 @@ function vApprovals(){
   const done = S.D.requests.filter(r => r.steps.some(s => s.approverId === S.me && ["approved","rejected"].includes(s.status))).sort((a,b) => (b.updatedAt||"").localeCompare(a.updatedAt||"")).slice(0,12);
   return `<div class="page-h"><div><h1>Pending Approvals</h1><p>Requests appear here when it's your turn in the approval flow. Approving sends the request to the next step automatically.</p></div></div>
   <div class="stack">${mine.length ? mine.map(r => { const e = emp(r.empId), b = r.kind === "leave" ? balance(r.empId, r.type, Number(r.start.slice(0,4))) : null;
-    return `<section class="card"><div class="card-h">${who(r.empId, `${e?.position||""} · ${divOf(e)}`)}<span style="flex:1"></span>${statusPill(r)}</div>
-      <div class="card-b stack"><div class="kv"><div><span>Request</span>${r.kind==="wfh"?ic("home","muted")+" ":""}${esc(typeName(r))}</div><div><span>Dates</span>${rangeL(r.start,r.end)} · ${r.days} day(s)</div>
-        ${b && !b.unlimited ? `<div><span>${esc(LT()[r.type]?.name)} left after this request</span>${b.avail} of ${b.quota} day(s)</div>` : `<div><span>Reference</span>${esc(r.no)}</div>`}
-        <div style="grid-column:1/-1"><span>Reason</span>${esc(r.reason)}</div></div>
-        ${chain(r)}
-        <form class="stack" data-draft="dec-${r.id}" data-submit="noop"><label class="f"><span>Note <span class="muted" style="font-weight:400">(required when rejecting)</span></span><textarea name="note" id="note-${r.id}" placeholder="Optional when approving">${esc(dv("dec-"+r.id,"note",""))}</textarea></label>
-        ${S.ui["err-"+r.id] ? `<ul class="errs"><li>${esc(S.ui["err-"+r.id])}</li></ul>` : ""}</form>
-        <div class="row end"><button class="btn bad" type="button" data-act="decide" data-id="${r.id}" data-v="0">Reject</button><button class="btn ok" type="button" data-act="decide" data-id="${r.id}" data-v="1">${r.current === r.steps.length-1 ? "Approve (final)" : `Approve & send to ${esc(first(r.steps[r.current+1].approverId))}`}</button></div>
+    /* 4.47: compact card — one line of facts, the reason, the flow as a row of avatars, note + buttons on one line */
+    const nx = r.steps[r.current + 1], fl = [`<span class="ap-av ok" title="${esc(nm(r.empId))} · sent">${av(r.empId, "sm")}</span>`].concat(r.steps.map((st, i) => `<span class="ap-av ${st.status === "approved" ? "ok" : i === r.current ? "cur" : ""}" title="${esc(nm(st.approverId))} · ${esc(st.label || "")}">${av(st.approverId, "sm")}</span>`)).concat([`<span class="ap-av end" title="Team Calendar">${ic("cal")}</span>`]).join(`<span class="ap-ar">${ic("right")}</span>`);
+    return `<section class="card ap-c"><div class="card-h">${who(r.empId, `${e?.position||""} · ${divOf(e)}`)}<span style="flex:1"></span>${statusPill(r)}</div>
+      <div class="card-b stack" style="gap:12px">
+        <div class="ap-facts"><b>${r.kind==="wfh"?ic("home","muted")+" ":""}${esc(typeName(r))}</b><span>${rangeL(r.start,r.end)} · ${r.days} day${r.days === 1 ? "" : "s"}</span>${b && !b.unlimited ? `<span>${b.avail} of ${b.quota} left after this</span>` : ""}<button class="btn sm" type="button" data-act="open-req" data-id="${r.id}">Details</button></div>
+        ${r.reason ? `<p class="ap-reason">${esc(r.reason)}</p>` : ""}
+        <div class="ap-flow"><div class="ap-row">${fl}</div><span class="small muted">${r.steps.length > 1 ? `Step ${r.current + 1} of ${r.steps.length} · ` : ""}${nx ? `${esc(first(nx.approverId))} (${esc(nx.label || "")}) decides after you` : "Your decision is final"}</span></div>
+        <form class="apq-act" data-draft="dec-${r.id}" data-submit="noop"><input type="text" name="note" id="note-${r.id}" maxlength="500" placeholder="Note (required when rejecting)" value="${esc(dv("dec-"+r.id,"note",""))}">
+          <button class="btn bad" type="button" data-act="decide" data-id="${r.id}" data-v="0">Reject</button><button class="btn ok" type="button" data-act="decide" data-id="${r.id}" data-v="1">${nx ? `Approve → ${esc(first(nx.approverId))}` : "Approve (final)"}</button></form>
+        ${S.ui["err-"+r.id] ? `<ul class="errs"><li>${esc(S.ui["err-"+r.id])}</li></ul>` : ""}
       </div></section>`; }).join("") : `<section class="card"><div class="empty"><b>You're all caught up</b>No requests are waiting for your decision.</div></section>`}
   <section class="card"><div class="card-h"><h2>Recently decided by you</h2></div>${reqTable(done, {empty:"Your past decisions will be listed here."})}</section></div>`;
 }
@@ -2559,7 +2561,7 @@ function mAppr(){
     <div class="kv ap-kv"><div><span>Position</span>${esc(e.position || "—")} · ${esc(jobOf(e))}</div><div><span>Joined</span>${fmt(e.joinDate)}${e.contract?.type ? ` · ${esc(e.contract.type)}${e.contract.end ? ` until ${fmt(e.contract.end)}` : ""}` : ""}</div>
       ${att ? `<div><span>Attendance ${a.kind === "probation" ? "since joining" : "last 6 months"}</span>${att.rate}% · ${att.present} present, ${att.late} late, <b${att.absent ? ` style="color:var(--bad)"` : ""}>${att.absent} absent</b>, ${att.leave} leave, ${att.wfh} WFH</div>` : ""}</div>
     ${(a.kind === "probation" && a.stage === "initial" && !apV2(a)) || apRR(a) ? "" : `<div class="row" style="gap:10px;align-items:center"><span class="small muted">Review template</span>${can && a.kind !== "custom" && (AP_TPLS(apType(a)).length || a.tplId) ? `<select name="tplId" data-rerender="1" style="width:auto" aria-label="Review template"><option value="">Automatic — ${esc(apTplFor(e, apType(a)).name)}</option>${AP_TPLS(apType(a)).map(t => `<option value="${esc(t.id)}" ${(tplPick !== undefined ? tplPick : a.tplId || "") === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>${a.items && tplPick !== undefined && tplPick !== (a.tplId || "") ? `<span class="small" style="color:var(--warn,#b26205)">Scores for items that are not in the new template are dropped.</span>` : ""}` : `<span class="tag">${esc(tplNow.name)}</span>`}</div>`}
-    ${apRR(a) ? apRRForm(a, k, ro) : apV2(a) ? apProbForm(a, k, ro, tplPick) : `${a.kind === "probation" && a.stage === "initial" ? `<h3 class="sub">Onboarding activities</h3><div class="ap-acts">${AP_ACTS.map(([id, l]) => `<div class="ap-act"><b>${esc(l)}</b><select name="act:${id}" ${ro}>${AP_ACT_ST.map(([s, sl]) => `<option value="${s}" ${dv(k, "act:" + id, a.acts?.[id]?.st || "todo") === s ? "selected" : ""}>${sl}</option>`).join("")}</select><input type="text" name="actn:${id}" ${ro} placeholder="Note (optional)" value="${esc(dv(k, "actn:" + id, a.acts?.[id]?.note || ""))}"></div>`).join("")}</div>
+    ${apRR(a) ? apRRForm(a, k, ro) : apV2(a) ? apProbForm(a, k, ro, tplPick) : `${a.kind === "probation" && a.stage === "initial" ? `<h3 class="sub">Onboarding activities</h3><div class="ap-acts">${AP_ACTS.map(([id, l]) => `<div class="apq-act"><b>${esc(l)}</b><select name="act:${id}" ${ro}>${AP_ACT_ST.map(([s, sl]) => `<option value="${s}" ${dv(k, "act:" + id, a.acts?.[id]?.st || "todo") === s ? "selected" : ""}>${sl}</option>`).join("")}</select><input type="text" name="actn:${id}" ${ro} placeholder="Note (optional)" value="${esc(dv(k, "actn:" + id, a.acts?.[id]?.note || ""))}"></div>`).join("")}</div>
       ${txt("objectives", "Probation objectives (what success looks like by the final review)", "e.g. Handle 15 client cases independently by week 8; learn the CRM and visa SOP.", "These objectives are shown again in the Mid and Final reviews.")}`
     : `${init?.objectives ? `<div class="note">${ic("info")}<div><b>Probation objectives agreed at the start:</b><br>${esc(init.objectives).replace(/\n/g, "<br>")}</div></div>` : ""}
       <h3 class="sub">${a.kind === "probation" ? "Competencies" : "KPI scorecard"} <span class="small muted" style="font-weight:400">1 = ${AP_SCALE[0][1]} · 3 = ${AP_SCALE[2][1]} · 5 = ${AP_SCALE[4][1]}</span></h3>
