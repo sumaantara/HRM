@@ -448,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.47", SCHEMA = 2;
+const APP_VERSION = "4.48", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1496,18 +1496,12 @@ function vApprovals(){
   const mine = pendingFor(S.me).sort((a,b) => a.start.localeCompare(b.start));
   const done = S.D.requests.filter(r => r.steps.some(s => s.approverId === S.me && ["approved","rejected"].includes(s.status))).sort((a,b) => (b.updatedAt||"").localeCompare(a.updatedAt||"")).slice(0,12);
   return `<div class="page-h"><div><h1>Pending Approvals</h1><p>Requests appear here when it's your turn in the approval flow. Approving sends the request to the next step automatically.</p></div></div>
-  <div class="stack">${mine.length ? mine.map(r => { const e = emp(r.empId), b = r.kind === "leave" ? balance(r.empId, r.type, Number(r.start.slice(0,4))) : null;
-    /* 4.47: compact card — one line of facts, the reason, the flow as a row of avatars, note + buttons on one line */
-    const nx = r.steps[r.current + 1], fl = [`<span class="ap-av ok" title="${esc(nm(r.empId))} · sent">${av(r.empId, "sm")}</span>`].concat(r.steps.map((st, i) => `<span class="ap-av ${st.status === "approved" ? "ok" : i === r.current ? "cur" : ""}" title="${esc(nm(st.approverId))} · ${esc(st.label || "")}">${av(st.approverId, "sm")}</span>`)).concat([`<span class="ap-av end" title="Team Calendar">${ic("cal")}</span>`]).join(`<span class="ap-ar">${ic("right")}</span>`);
-    return `<section class="card ap-c"><div class="card-h">${who(r.empId, `${e?.position||""} · ${divOf(e)}`)}<span style="flex:1"></span>${statusPill(r)}</div>
-      <div class="card-b stack" style="gap:12px">
-        <div class="ap-facts"><b>${r.kind==="wfh"?ic("home","muted")+" ":""}${esc(typeName(r))}</b><span>${rangeL(r.start,r.end)} · ${r.days} day${r.days === 1 ? "" : "s"}</span>${b && !b.unlimited ? `<span>${b.avail} of ${b.quota} left after this</span>` : ""}<button class="btn sm" type="button" data-act="open-req" data-id="${r.id}">Details</button></div>
-        ${r.reason ? `<p class="ap-reason">${esc(r.reason)}</p>` : ""}
-        <div class="ap-flow"><div class="ap-row">${fl}</div><span class="small muted">${r.steps.length > 1 ? `Step ${r.current + 1} of ${r.steps.length} · ` : ""}${nx ? `${esc(first(nx.approverId))} (${esc(nx.label || "")}) decides after you` : "Your decision is final"}</span></div>
-        <form class="apq-act" data-draft="dec-${r.id}" data-submit="noop"><input type="text" name="note" id="note-${r.id}" maxlength="500" placeholder="Note (required when rejecting)" value="${esc(dv("dec-"+r.id,"note",""))}">
-          <button class="btn bad" type="button" data-act="decide" data-id="${r.id}" data-v="0">Reject</button><button class="btn ok" type="button" data-act="decide" data-id="${r.id}" data-v="1">${nx ? `Approve → ${esc(first(nx.approverId))}` : "Approve (final)"}</button></form>
-        ${S.ui["err-"+r.id] ? `<ul class="errs"><li>${esc(S.ui["err-"+r.id])}</li></ul>` : ""}
-      </div></section>`; }).join("") : `<section class="card"><div class="empty"><b>You're all caught up</b>No requests are waiting for your decision.</div></section>`}
+  <div class="stack">${mine.length ? `<section class="card"><div class="apl">${mine.map(r => { const long = (r.reason || "").length > 110;
+    /* 4.48: one compact row per request — name, type · dates · days, reason (2 lines), Reject / Approve / Details. Reject opens the details to write the note */
+    return `<div class="apl-r"><span class="apl-av">${av(r.empId)}</span><div class="apl-m"><b>${esc(nm(r.empId))}</b>
+        <span class="apl-d">${r.kind==="wfh"?ic("home","muted")+" ":""}${esc(typeName(r))} · ${rangeL(r.start,r.end)} · ${r.days} day${r.days === 1 ? "" : "s"}</span>
+        ${r.reason ? `<p class="apl-why">${esc(r.reason)}</p>${long ? `<button class="apl-more" type="button" data-act="open-req" data-id="${r.id}">Show details</button>` : ""}` : ""}</div>
+      <div class="apl-b"><button class="btn sm bad" type="button" data-act="open-req" data-id="${r.id}" title="Reject — write the reason in the details">Reject</button><button class="btn sm ok" type="button" data-act="decide" data-id="${r.id}" data-v="1">Approve</button><button class="btn sm" type="button" data-act="open-req" data-id="${r.id}">Details</button></div></div>`; }).join("")}</div></section>` : `<section class="card"><div class="empty"><b>You're all caught up</b>No requests are waiting for your decision.</div></section>`}
   <section class="card"><div class="card-h"><h2>Recently decided by you</h2></div>${reqTable(done, {empty:"Your past decisions will be listed here."})}</section></div>`;
 }
 
