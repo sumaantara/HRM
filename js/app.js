@@ -448,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.45", SCHEMA = 2;
+const APP_VERSION = "4.46", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1368,7 +1368,7 @@ function applySummary(){
     ${split ? `<div class="note warn">${ic("alert")}<div><b>${split.ann > 0 ? `Your Annual Leave runs out after ${split.ann} day${split.ann === 1 ? "" : "s"}.` : "Your Annual Leave is used up."}</b> ${split.ann > 0 ? `The other ${split.unp} day${split.unp === 1 ? "" : "s"} (from ${fmt(split.from)})` : `All ${split.unp} day${split.unp === 1 ? "" : "s"}`} will be <b>Unpaid Leave</b> and deducted from your salary. If you continue, the request follows the Unpaid Leave approval.</div></div>` :
     b ? (b.unlimited ? `<div class="note">${ic("info")}<div>${esc(t.name)} has no quota limit${t.paid?"":" and is unpaid"}.</div></div>` :
       `<div class="note">${ic("info")}<div>${esc(t.name)} quota: <b class="num">${b.avail}</b> day(s) available → <b class="num">${b.avail - c.days}</b> after this request.</div></div>`) : ""}
-    <div><h3 style="margin-bottom:10px">Approval journey</h3>${chain({empId:S.me, steps, status:"pending", current:-1}, true)}</div>
+    <div><h3 style="margin-bottom:10px">Approval journey</h3>${chainH(steps)}</div>
     ${show && errs.length ? `<ul class="errs">${errs.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
   </div>`;
 }
@@ -1405,6 +1405,14 @@ function vMyRequests(){
     ${scopes.length > 1 ? `<div class="seg" role="group">${scopes.map(([k,l]) => `<button type="button" data-act="scope" data-v="${k}" aria-pressed="${scope===k}">${l}</button>`).join("")}</div>` : ""}</div>
   <section class="card"><div class="card-h"><div class="seg" role="group" aria-label="Status">${["all","pending","approved","rejected","cancelled"].map(k => `<button type="button" data-act="rstatus" data-v="${k}" aria-pressed="${st===k}">${k[0].toUpperCase()+k.slice(1)} <span class="muted">${counts[k]}</span></button>`).join("")}</div></div>
     ${reqTable(list, {noEmp: scope === "mine", empty:"Nothing matches this filter."})}</section>`;
+}
+/* 4.46: the approval journey on the apply form — a horizontal stepper: you → approvers → Team Calendar */
+function chainH(steps){
+  if(!steps.length) return `<div class="note warn">${ic("alert")}<div>No approver found yet — ask HRD to set your supervisor or the approval flow.</div></div>`;
+  const t = today(), away = id => S.D.requests.find(x => x.empId === id && x.kind === "leave" && x.status === "approved" && x.start <= t && x.end >= t);
+  const st = (avh, name, sub, cls = "") => `<div class="fh-st ${cls}"><span class="fh-av">${avh}</span><b>${name}</b><span>${sub}</span></div>`, arr = `<span class="fh-ar">${ic("right")}</span>`;
+  const items = [st(av(S.me, "sm"), "You", "Request", "me")].concat(steps.map(x => st(av(x.approverId, "sm"), esc(nm(x.approverId)), esc(x.label || "") + (away(x.approverId) ? ` · <em>on leave</em>` : "")))).concat([st(ic("cal"), "Calendar", "When approved", "end")]);
+  return `<div class="flowh"><div class="fh-h">${steps.length === 1 ? "1 approval" : `${steps.length} approvals`} before it's final</div><div class="fh-row">${items.join(arr)}</div></div>`;
 }
 function mReq(id){
   const r = S.D.requests.find(x => x.id === id); if(!r) return `<div class="md-b"><div class="empty">This request no longer exists.</div></div>`;
