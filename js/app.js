@@ -448,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.44", SCHEMA = 2;
+const APP_VERSION = "4.45", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1515,7 +1515,7 @@ function vCalendar(){
     const tint = shown.some(h => h.kind !== "cuti") ? "h-ph" : shown.some(h => cbMode(h) === "deduct") ? "h-cbd" : shown.some(h => cbMode(h) === "holiday") ? "h-cbh" : "";
     cells += `<div class="d ${inM?"":"out"} ${w===0||w===6?"we":""} ${s===t?"today":""} ${tint}"><span class="dn">${d.getDate()}</span>${shown.map(h => `<span class="hol ${hCountry(h) === "AU" ? "au" : ""} ${h.kind === "cuti" ? "cb" : ""} ${cbMode(h) === "work" ? "wk" : ""}" title="${esc(HCAL[hCountry(h)])} · ${h.kind === "cuti" ? "Cuti bersama — " + CB_MODES[cbMode(h)] : "Public holiday"}"><b>${hCountry(h)}</b> ${esc(h.name)}</span>`).join("")}
       ${on.map(r => { const t = `${nm(r.empId)} · ${r.kind === "wfh" ? "WFH" : "On leave"}`;   // 4.42.5: no leave type or reason on the shared calendar
-        return calOpen(r) ? `<button type="button" class="chip ${r.kind==="wfh"?"wf":"lv"}" data-act="open-req" data-id="${r.id}" title="${esc(t)}" style="border:0;text-align:left">${esc(first(r.empId))}</button>` : `<span class="chip ${r.kind==="wfh"?"wf":"lv"}" title="${esc(t)}">${esc(first(r.empId))}</span>`; }).join("")}</div>`;
+        return `<button type="button" class="chip ${r.kind==="wfh"?"wf":"lv"}" data-act="cal-pop" data-id="${r.id}" title="${esc(t)}" style="border:0;text-align:left">${esc(first(r.empId))}</button>`; }).join("")}</div>`;
     d.setDate(d.getDate()+1); if(i >= 34 && d.getMonth() !== m-1 && (i+1) % 7 === 0) break; }
   const monthList = reqs.filter(r => overlap(r.start, r.end, `${S.ui.cal}-01`, `${S.ui.cal}-31`)).sort((a,b) => a.start.localeCompare(b.start));
   return `<div class="page-h"><div><h1>Team Calendar</h1><p>Who is on leave or working from home — approved requests only. Public holidays are marked <b>ID</b> (Indonesia) or <b>AU</b> (Australia) — each employee follows one, set on their profile.</p></div>
@@ -1526,10 +1526,22 @@ function vCalendar(){
     <div class="cal">${cells}</div>
     <div class="cal-legend" aria-label="Legend"><span><i class="lg h-ph"></i>Public holiday</span><span><i class="lg h-cbd"></i>Cuti bersama · deducts annual leave</span><span><i class="lg h-cbh"></i>Cuti bersama · company holiday</span>
       <span><i class="lg lv"></i>Leave</span><span><i class="lg wf"></i>WFH</span><span class="muted">ID = Indonesia · AU = Australia</span></div></section>
-  <section class="card"><div class="card-h"><h2>This month</h2><span class="tag">${monthList.length}</span></div>${monthList.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>Away</th><th>Dates</th></tr></thead><tbody>${monthList.map(r => `<tr${calOpen(r) ? ` class="click" data-act="open-req" data-id="${r.id}"` : ""}><td class="wide">${who(r.empId, divOf(emp(r.empId)) || "")}</td><td data-l="Away"><span class="chip ${r.kind === "wfh" ? "wf" : "lv"}" style="display:inline-block">${r.kind === "wfh" ? "WFH" : "On leave"}</span></td><td data-l="Dates">${fmt(r.start)}${r.end !== r.start ? ` – ${fmt(r.end)}` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><b>Nobody away this month</b>No approved leave or WFH.</div>`}</section>`;
+  <section class="card"><div class="card-h"><h2>This month</h2><span class="tag">${monthList.length}</span></div>${monthList.length ? `<div class="tw"><table class="t rt"><thead><tr><th>Employee</th><th>Away</th><th>Dates</th></tr></thead><tbody>${monthList.map(r => `<tr class="click" data-act="cal-pop" data-id="${r.id}"><td class="wide">${who(r.empId, divOf(emp(r.empId)) || "")}</td><td data-l="Away"><span class="chip ${r.kind === "wfh" ? "wf" : "lv"}" style="display:inline-block">${r.kind === "wfh" ? "WFH" : "On leave"}</span></td><td data-l="Dates">${fmt(r.start)}${r.end !== r.start ? ` – ${fmt(r.end)}` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><b>Nobody away this month</b>No approved leave or WFH.</div>`}</section>`;
 }
 /* the details of a request (type, reason, documents) open only for the employee, their supervisor, its approvers and HRD */
-const calOpen = r => r.empId === S.me || isHR() || emp(r.empId)?.supervisorId === S.me || (r.steps || []).some(st => st.approverId === S.me);
+const calOpen = r => r.empId === S.me || isHR() || isGMe() || emp(r.empId)?.supervisorId === S.me || (r.steps || []).some(st => st.approverId === S.me);
+/* 4.45: the simple card when a name is clicked on the calendar — type, name, division, dates, days; the reason only for calOpen */
+function mCalPop(id){
+  const r = S.D.requests.find(x => x.id === id); if(!r) return `<div class="md-b"><div class="empty">This request no longer exists.</div></div>`;
+  const e = emp(r.empId), see = calOpen(r), row = (i, t) => `<div class="row" style="gap:10px;color:var(--ink2)">${ic(i)}<span>${t}</span></div>`;
+  return `<div class="md-b stack" style="gap:12px">
+    <div class="row" style="justify-content:space-between"><span class="chip ${r.kind === "wfh" ? "wf" : "lv"}" style="display:inline-block;font-weight:600">${esc(typeName(r))}</span><button class="ib plain" type="button" data-act="close" aria-label="Close">${ic("x")}</button></div>
+    <h2 style="margin:0">${esc(nm(r.empId))}</h2>
+    <div class="stack" style="gap:8px">${row("users", esc(divOf(e) || "—"))}${row("cal", `${fmt(r.start)}${r.end !== r.start ? ` – ${fmt(r.end)}` : ""}`)}${row("clock", `${r.days} day${r.days === 1 ? "" : "s"}`)}</div>
+    ${see ? `${r.reason ? `<div style="border-top:1px solid var(--line);padding-top:12px"><span class="small muted" style="display:block;margin-bottom:4px">Reason</span>${esc(r.reason)}</div>` : ""}
+      <div class="row"><button class="btn sm" type="button" data-act="open-req" data-id="${r.id}">${ic("doc")}Open request</button></div>` : ""}
+  </div>`;
+}
 
 /* ---------- directory ---------- */
 function vDirectory(){
@@ -5771,12 +5783,12 @@ function renderModal(){
   if(S.modal !== S._lastModal){ if(S._lastModal?.kind === "enroll") stopEnroll(); S._lastModal = S.modal; S.modalDirty = false; S.ui.confirmClose = false; }
   if(S.modal?.kind === "enroll" && el.dataset.k === "enroll:" + S.modal.id && el.querySelector("#enr-video")) return;   // keep the live camera
   if(!S.modal){ el.innerHTML = ""; return; }
-  const inner = {req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, bpjs:mBpjs, bank:mBank, aptpl:mApTpl, apreq:mApReq, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, otnew:mOtNew, otview:mOtView, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
+  const inner = {calpop:() => mCalPop(S.modal.id), req:() => mReq(S.modal.id), task:mTask, review:mReview, cand:mCand, pos:mPos, iv:mIv, candrej:mCandRej, renum:mRenum, shift:mShift, bpjs:mBpjs, bank:mBank, aptpl:mApTpl, apreq:mApReq, pd:mPersonal, pdview:mPdView, emp:mEmp, contract:mContract, ctedit:mContractEdit, rem:mRem, quota:mQuota, ann:mAnn, mfa:mMfa, appr:mAppr, otnew:mOtNew, otview:mOtView, empdel:mEmpDel, kiosk:mKiosk, consent:mConsent, pinset:mPin, enroll:mEnroll, kphotos:mPhotos}[S.modal.kind]?.() || "";
   // keep the scroll position and the focused field when the open form re-renders (no jumping back to the top)
   const same = el.dataset.k === S.modal.kind + ":" + (S.modal.id || ""), mb0 = el.querySelector(".mb"), sc = mb0 ? mb0.scrollTop : 0, wsc = window.scrollY;
   const a = document.activeElement, inM = a && el.contains(a), fn = inM && a.name, fv = inM && a.type === "radio" ? a.value : null, fid = inM && a.id;
   let sel = null; try { if(inM && "selectionStart" in a && a.selectionStart != null) sel = [a.selectionStart, a.selectionEnd]; } catch(e){}
-  el.innerHTML = `<div class="mb" data-act="backdrop"><div class="md ${S.modal.kind==="review"||S.modal.kind==="emp"||S.modal.kind==="appr"?"wide":""}" role="dialog" aria-modal="true">${inner}</div>${S.ui.confirmClose ? confirmCloseHtml() : ""}</div>`;
+  el.innerHTML = `<div class="mb" data-act="backdrop"><div class="md ${S.modal.kind==="review"||S.modal.kind==="emp"||S.modal.kind==="appr"?"wide":S.modal.kind==="calpop"?"sm":""}" role="dialog" aria-modal="true">${inner}</div>${S.ui.confirmClose ? confirmCloseHtml() : ""}</div>`;
   el.dataset.k = S.modal.kind + ":" + (S.modal.id || "");
   decorate(el);
   if(S.modal.kind === "enroll" && !same) setTimeout(startEnroll, 50);
@@ -6343,6 +6355,7 @@ document.addEventListener("click", async ev => {
       const r = await sendRich(m0, {subject:"Test email", heading:"Email notifications are working", intro:"This is a test from the ONEderland HRM. If you can read this, approvals, reviews, announcements and reminders will reach people by email too.", rows:[["Sent by", nm(m0.id)], ["Time", new Date().toLocaleString()]], tone:"ok", cta:{label:"Open HRM", go:"dashboard", ref:""}});
       toast(r.ok ? `Test email sent to ${m0.email}.` : `Not sent: ${r.reason}.`); return; }
     case "notif-settings": S.pop = null; S.ui.stab = "notif"; return go("settings");
+    case "cal-pop": S.pop = null; S.modal = {kind:"calpop", id}; renderModal(); return;
     case "open-req": { const r0 = S.D.requests.find(x => x.id === id); if(r0 && !calOpen(r0)) return; S.pop = null; S.modal = {kind:"req", id}; renderTop(); renderModal(); return; }
     case "open-emp": S.modal = null; S.q = ""; return go("profile", {id, tab:b.dataset.tab});
     case "kind": S.drafts.apply = Object.assign(S.drafts.apply||{}, {kind:v}); S.ui.applyTried = false; render(); return;
