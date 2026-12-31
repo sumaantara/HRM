@@ -192,7 +192,7 @@ const divOf = x => x?.division || x?.dept || "";
 const who = (id, sub) => `<div class="who">${av(id)}<div><b>${esc(nm(id))}</b><span>${esc(sub ?? divOf(emp(id)))}</span></div></div>`;
 const canSeePrivate = target => { const t = emp(target), m = me(); if(!t || !m) return false; return m.admin || m.id === t.id || t.supervisorId === m.id || ["hrd","gm"].includes(m.role); };
 const LT = () => cfg().leaveTypes;
-const typeName = r => r.kind === "wfh" ? "Work From Home" : (LT()[r.type]?.name || r.type) + (r.unpaidDays > 0 ? " + Unpaid" : "");
+const typeName = r => r.kind === "wfh" ? "Work From Home" : (LT()[r.type]?.name || r.type) + (r.unpaidDays > 0 ? " + Unpaid" : "") + (r.half ? ` (½ day ${r.half === "am" ? "morning" : "afternoon"})` : "");
 /* 4.43: Annual Leave first. While Annual Leave quota is left, Unpaid Leave can't be requested; an Annual request longer than the
    quota left becomes Annual for the first days and Unpaid for the rest (r.unpaidDays, r.unpaidFrom = first unpaid date), approved
    with the Unpaid Leave flow. Only the Annual part uses quota; payroll counts the Unpaid part per month by date. */
@@ -448,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.48", SCHEMA = 2;
+const APP_VERSION = "4.49", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1304,6 +1304,7 @@ function vApply(){
           <label class="f"><span>Start date</span><input type="date" name="start" value="${esc(dv("apply","start",""))}"></label>
           <label class="f"><span>End date</span><input type="date" name="end" value="${esc(dv("apply","end",""))}"></label>
         </div>
+        ${halfShown() ? `<label class="f"><span>Duration</span><select name="half">${HALF_OPTS[type].map(([k, l]) => `<option value="${k}" ${dv("apply","half","") === k ? "selected" : ""}>${l}</option>`).join("")}</select><small>Half day uses 0.5 day of ${esc(LT()[type]?.name || "")}.</small></label>` : ""}
         ${kind === "wfh" ? `<label class="f"><span>Work location</span><input type="text" name="location" placeholder="e.g. Home, Denpasar" value="${esc(dv("apply","location",""))}"></label>` : ""}
         ${kind === "leave" && LT()[type]?.doc ? `<label class="chk"><input type="checkbox" name="doc" ${dv("apply","doc",false)?"checked":""}><span>I have the supporting document (e.g. doctor's note, marriage or birth certificate) and will hand it to HRD.</span></label>` : ""}
                 <label class="f"><span>Reason</span><textarea name="reason" placeholder="${kind==="wfh"?"e.g. Focus work on the Q4 report.":"e.g. Attending my sister's wedding in Surabaya."}">${esc(dv("apply","reason",""))}</textarea></label>
@@ -1321,12 +1322,18 @@ function leaveTypeHint(k){
   if(k === "unpaid" && LT().annual?.track && typesFor(me()).some(([x]) => x === "annual") && balance(S.me, "annual").avail > 0) parts.push(`use your ${balance(S.me, "annual").avail} day(s) of Annual Leave first`);
   return parts.join(" · ");
 }
+/* 4.49: half day — Annual Leave (morning or afternoon) and Sick Leave (afternoon only), one date; 0.5 day of quota.
+   Attendance: a morning half day starts 4 h before the scheduled end, an afternoon half day ends 4 h after the scheduled start. */
+const HALF_OPTS = {annual:[["", "Full day"], ["am", "Half day — morning"], ["pm", "Half day — afternoon"]], sick:[["", "Full day"], ["pm", "Half day — afternoon (going home sick)"]]};
+const halfShown = () => dv("apply","kind", S.prm.kind || "leave") === "leave" && !!HALF_OPTS[dv("apply","type", typesFor(me())[0]?.[0])] && !!dv("apply","start","") && dv("apply","start","") === dv("apply","end","");
+const halfTxt = r => r?.half ? ` · ½ day (${r.half === "am" ? "morning" : "afternoon"})` : "";
 function evalApply(){
   const m = me(), kind = dv("apply","kind", S.prm.kind || "leave"), types = typesFor(m);
   const type = kind === "wfh" ? "wfh" : dv("apply","type", types[0]?.[0]);
   const f = {kind, type, start:dv("apply","start",""), end:dv("apply","end",""), reason:dv("apply","reason",""), doc:dv("apply","doc",false), location:dv("apply","location","")};
+  const hv = halfShown() ? String(dv("apply","half","") || "") : ""; f.half = (HALF_OPTS[type] || []).some(([k]) => k && k === hv) ? hv : "";
   const t = kind === "leave" ? LT()[type] : null, unit = t?.unit || "work";
-  const c = countDays(f.start, f.end, unit, m), errs = [];
+  const c = countDays(f.start, f.end, unit, m), errs = []; if(f.half && c.days >= 1) c.days = 0.5;
   const b = kind === "leave" ? balance(m.id, type, Number((f.start || today()).slice(0,4))) : null;
   // 4.43: Annual first — the part beyond the Annual quota left becomes Unpaid and the request follows the Unpaid Leave flow
   const annOn = !!LT().annual?.track && typesFor(m).some(([k]) => k === "annual") && !!LT().unpaid;
@@ -1380,7 +1387,7 @@ async function submitApply(){
   const n = await nextNumber(pre, f.start.slice(0,4));
   const now = new Date().toISOString();
   const r = {id:uid("q"), no:`${pre}/${ym}/${n ? String(n).padStart(4,"0") : Date.now().toString(36).toUpperCase()}`, kind:f.kind, type:split && !split.ann ? "unpaid" : f.type, empId:S.me, start:f.start, end:f.end, days:c.days,
-    reason:f.reason.trim(), doc:!!f.doc, location:f.location||"", status:"pending", current:0, steps, createdAt:now, updatedAt:now};
+    reason:f.reason.trim(), doc:!!f.doc, location:f.location||"", ...(f.half ? {half:f.half} : {}), status:"pending", current:0, steps, createdAt:now, updatedAt:now};
   if(split && split.ann) Object.assign(r, {unpaidDays:split.unp, unpaidFrom:split.from});
   const ok = await run(async () => {
     await store.put("requests", r);
@@ -3149,7 +3156,7 @@ function leaveMonth(e, ym){
   const o = {annual:0, bereavement:0, marriage:0, matpat:0, other:0, sick:0, unpaid:0}, from = `${ym}-01`, to = addDays(iso(new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 1)), -1);
   for(const r of S.D.requests){ if(r.empId !== e.id || r.kind !== "leave" || r.status !== "approved" || !overlap(r.start, r.end, from, to)) continue;
     const b = lvBucket(r.type), cal = unitOf(r) === "calendar";
-    for(let d = r.start < from ? from : r.start, end = r.end > to ? to : r.end; d <= end; d = addDays(d, 1)) if(cal || isWorkday(d, e)) o[r.unpaidFrom && d >= r.unpaidFrom ? "unpaid" : b]++; }
+    for(let d = r.start < from ? from : r.start, end = r.end > to ? to : r.end; d <= end; d = addDays(d, 1)) if(cal || isWorkday(d, e)) o[r.unpaidFrom && d >= r.unpaidFrom ? "unpaid" : b] += r.half ? 0.5 : 1; }
   o.cb = cbDays(e, from, to).length; o.annual += o.cb;
   o.total = o.annual + o.bereavement + o.marriage + o.matpat + o.other; return o;
 }
@@ -3219,7 +3226,10 @@ function computeAtt(e, ym, otMinDay){
     const rec = doc?.days?.[s], wd = isWorkday(s, e);
     const lv = S.D.requests.find(q => q.empId === e.id && q.status === "approved" && q.start <= s && q.end >= s);
     let status = "";
-    const sat = daySched(e, s), st = sat ? toMin(sat.start) : st0, en = sat ? toMin(sat.end) : en0, brkStd = sat ? Number(sat.breakMin) || 0 : brkStd0;
+    const sat = daySched(e, s), enOT = sat ? toMin(sat.end) : en0, brkStd = sat ? Number(sat.breakMin) || 0 : brkStd0;
+    let st = sat ? toMin(sat.start) : st0, en = enOT;
+    const hlf = lv && lv.kind === "leave" && lv.half;   // 4.49: half-day leave shifts the expected start (morning off) or end (afternoon off)
+    if(hlf === "am") st = Math.max(st, en - 240); else if(hlf === "pm") en = Math.min(en, st + 240);
     const work = rec ? (rec.work != null ? Number(rec.work) : (rec.in && rec.out && toMin(rec.out) > toMin(rec.in) ? toMin(rec.out) - toMin(rec.in) : 0)) : 0;
     if(rec && rec.wfh){
       status = "wfh"; if(wd) r.wfh++; else r.extra++;
@@ -3231,7 +3241,7 @@ function computeAtt(e, ym, otMinDay){
       if(rec.miss || !rec.out || !rec.in) r.missingOut++;
       r.mins += work; r.brk += Number(rec.brk) || 0; if(work) r.workDays++;
       // overtime (office scans only): time after the scheduled end on workdays, all worked time on days off; days under the minimum don't count
-      { const ot = !wd ? work : (o != null && rec.in && rec.out && !rec.miss ? Math.max(0, o - en) : 0); if(ot && ot >= otFloor){ r.ot += ot; r.otDays++; } }
+      { const ot = !wd ? work : (o != null && rec.in && rec.out && !rec.miss ? Math.max(0, o - enOT) : 0); if(ot && ot >= otFloor){ r.ot += ot; r.otDays++; } }
       if(i != null){ r.inSum += i; r.inN++; }
       // untaken break: complete office days whose break scans add up to less than the standard break (only files that record breaks)
       if(brkStd && rec.brk != null && rec.in && rec.out && !rec.miss && work > 0){ const short = Math.max(0, brkStd - (Number(rec.brk) || 0)); if(short){ r.untaken += short; r.untakenDays++; } }
@@ -6702,7 +6712,7 @@ document.addEventListener("change", async ev => {
   const dk = f.dataset.draft;
   // dates: while the year is still being typed (e.g. 0202) only save the value; re-render once it's a real year or the field loses focus
   if(t.type === "date" && t.value && !/^(19|20)\d\d-/.test(t.value) && !ev.hrmBlur) return;
-  if(dk === "apply" && t.name === "type"){ render(); return; }
+  if(dk === "apply" && (t.name === "type" || ((t.name === "start" || t.name === "end") && halfShown() !== !!document.querySelector('#apply-form [name="half"]')))){ render(); return; }
   if(dk === "apply") { document.getElementById("summary").innerHTML = applySummary(); return; }
   if(dk.startsWith("ap-") && t.type === "radio" && t.name.startsWith("s:")){ apLiveScore(dk); return; }
   if(dk.startsWith("rv-") && t.type === "radio"){ const crit = cfg().criteria||[], vals = crit.map(c => Number(dv(dk,"s:"+c,0))).filter(Boolean); document.getElementById("rv-avg").textContent = vals.length ? (vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1) : "—"; return; }

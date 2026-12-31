@@ -253,3 +253,8 @@ Notifications were readable by every signed-in member. Now read/update/delete on
 - `otPayMonth(date, on)`: the month worked; a date of last month is paid with this month; older dates can't be claimed.
 - `otPm(line, claim)`: the month a line is paid with — the month worked, or the month of the GM approval if that month had already
   ended. Used by `otPayFor` (payroll template) and the claim view, so claims saved under the old cut-off rule are read correctly.
+
+## v4.49 — half-day leave
+- Annual Leave (morning / afternoon) and Sick Leave (afternoon only), one date: `r.half` = "am" | "pm", `r.days` = 0.5.
+- `leaveMonth` counts 0.5; quota and the Annual-first rule work on 0.5 (no Annual left → saved as Unpaid ½ day).
+- `computeAtt`: morning off → expected start = end − 4 h; afternoon off → expected end = start + 4 h (overtime still from the normal end).
