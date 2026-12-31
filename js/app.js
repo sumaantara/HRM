@@ -116,8 +116,8 @@ const parse = s => { const [y,m,d] = s.split("-").map(Number); return new Date(y
 const today = () => tzToday();
 const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate()+n); return iso(d); };
 const diffDays = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
-const fmt = s => { if(!s) return "—"; const d = parse(s.slice(0,10)); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
-const fmtS = s => { const d = parse(s); return `${pad(d.getDate())} ${MON[d.getMonth()]}`; };
+const fmt = s => { if(!s) return "—"; const d = parse(s.slice(0,10)); return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`; };   // 4.44: dd/mm/yyyy everywhere
+const fmtS = s => { const d = parse(s); return `${pad(d.getDate())}/${pad(d.getMonth()+1)}`; };
 const range = (a, b) => a === b ? fmtS(a) : `${fmtS(a)} – ${fmtS(b)}`;
 const rangeL = (a, b) => a === b ? fmt(a) : `${fmtS(a)} – ${fmt(b)}`;
 const ago = t => { if(!t) return ""; const m = Math.round((Date.now() - new Date(t)) / 6e4); if(m < 1) return "just now"; if(m < 60) return m + "m ago"; const h = Math.round(m/60); if(h < 24) return h + "h ago"; const d = Math.round(h/24); return d < 30 ? d + "d ago" : fmt(iso(new Date(t))); };
@@ -448,7 +448,7 @@ const dv = (k, n, d) => (S.drafts[k] && n in S.drafts[k]) ? S.drafts[k][n] : d;
    rd/<uid>, ph/<uid>   per-person read receipts and self-uploaded profile photo
    audit/<uid>/m/<yyyy-mm>  each person's own monthly audit trail
    requests, notifs, counters   shared working data (Contributors write) */
-const APP_VERSION = "4.43.2", SCHEMA = 2;
+const APP_VERSION = "4.44", SCHEMA = 2;
 const PRIVATE_FIELDS = ["phone","gender","birthDate","address","exitReason","contract","contracts","notes","quotaLog","leaveUsesPrior","careerLog"];
 const SUB_COLS = ["employees","private","requests","candidates","tasks","reviews","reminders","notifs","announcements","attendance","attImports","backups","dec","links","rd","ph","sub","payslips","payruns","appraisals","kiosks","facestat","ivfb","roster","personal","bpjs","bank","salary","overtime","apprr"];
 const CORE_COLS = ["employees","requests","tasks","notifs","announcements","attendance"];
@@ -1188,7 +1188,7 @@ function bdayBanner(m){
 }
 function dashHead(m, actions){
   const d = new Date(), hr = d.getHours(), greet = hr < 11 ? "Good morning" : hr < 15 ? "Good afternoon" : hr < 19 ? "Good evening" : "Good night";
-  return `<div class="page-h"><div><span class="label">${DOWL[d.getDay()]}, ${d.getDate()} ${MONL[d.getMonth()]} ${d.getFullYear()}</span><h1 style="margin-top:4px">${greet}, ${esc(m.name.split(" ")[0])}</h1></div><div class="row">${actions}</div></div>`
+  return `<div class="page-h"><div><span class="label">${DOWL[d.getDay()]}, ${fmt(today())}</span><h1 style="margin-top:4px">${greet}, ${esc(m.name.split(" ")[0])}</h1></div><div class="row">${actions}</div></div>`
    + (E().some(e => e.example) ? `<div class="note">${ic("info")}<div><b>Sample data.</b> All people and records are fictional. ${S.mode === "db" ? (realAdmin() ? `As Admin you can act on behalf of any sample person from the profile menu (top right) — e.g. <b>Budi Santoso</b> (HRD), <b>Gede Saputra</b> (Supervisor) or <b>Komang Wira</b> (Employee). Remove the sample data before going live.<div style="margin-top:10px">${sampleBtn()}</div>` : "The administrator will replace it with real data before go-live.") : `Switch roles from the profile menu at the top right.`}</div></div>` : "") + bdayBanner(m);
 }
 
@@ -5285,7 +5285,7 @@ function vSatDuty(){
   const nav = `<div class="row"><button class="btn sm" type="button" data-act="sd-ym" data-v="${addMonths(ym + "-01", -1).slice(0, 7)}">${ic("left")}</button><b>${MONL[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}</b><button class="btn sm" type="button" data-act="sd-ym" data-v="${addMonths(ym + "-01", 1).slice(0, 7)}">${ic("right")}</button></div>`;
   return `<div class="page-h"><div><h1>Saturday Duty</h1><p>Tick who works on each Saturday. In that week they work ${esc(c.wk?.start || "?")}–${esc(c.wk?.end || "?")} Mon–Fri${c.wk?.breakMin ? ` (${c.wk.breakMin} min break)` : ""} and ${esc(c.sat?.start || "?")}–${esc(c.sat?.end || "?")} on Saturday${Number(c.sat?.breakMin) ? "" : " (no break)"}. Other weeks: normal office hours.</p></div>${nav}</div>
   <section class="card">${!(c.divisions || []).length ? `<div class="empty"><b>No division uses Saturday duty yet</b>${isHR() ? "Choose the divisions in Settings → Working hours → Saturday duty." : ""}</div>` : !P.length ? `<div class="empty">Nobody to show.</div>` :
-    `<div class="tw"><table class="t"><thead><tr><th>Employee</th>${sats.map(d => `<th class="r">${Number(d.slice(8))} ${MONL[Number(ym.slice(5)) - 1].slice(0, 3)}${holMap(P[0])[d] ? ` <span class="tag">holiday</span>` : ""}</th>`).join("")}</tr></thead><tbody>
+    `<div class="tw"><table class="t"><thead><tr><th>Employee</th>${sats.map(d => `<th class="r">${fmtS(d)}${holMap(P[0])[d] ? ` <span class="tag">holiday</span>` : ""}</th>`).join("")}</tr></thead><tbody>
     ${P.map(e => `<tr><td class="wide">${who(e.id, divOf(e))}</td>${sats.map(d => `<td class="r">${canRoster(e) ? `<input type="checkbox" data-sd="${e.id}|${d}" ${on(e, d) ? "checked" : ""} aria-label="${esc(e.name)} ${d}">` : on(e, d) ? `<span class="pill p-info">Duty</span>` : `<span class="muted">—</span>`}</td>`).join("")}</tr>`).join("")}
     <tr class="grp"><td><b>On duty</b></td>${sats.map(d => `<td class="r"><b>${P.filter(e => on(e, d)).length}</b></td>`).join("")}</tr></tbody></table></div>`}</section>`;
 }
